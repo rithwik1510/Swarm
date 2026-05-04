@@ -1,0 +1,33 @@
+{
+  "name": "@swarm/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Conductor, Router, Worker pool, and Frontier adapters for Swarm",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./frontier": "./src/frontier/index.ts",
+    "./worker": "./src/worker/index.ts",
+    "./router": "./src/router/index.ts",
+    "./conductor": "./src/conductor/index.ts",
+    "./ipc": "./src/ipc/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsgo --noEmit",
+    "test": "bun test --timeout 30000",
+    "smoke": "bun run examples/embed/main.ts"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "catalog:",
+    "ulid": "catalog:",
+    "strip-ansi": "^7.1.0",
+    "async-mutex": "^0.5.0",
+    "pino": "^9.5.0",
+    "drizzle-orm": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "drizzle-kit": "catalog:"
+  }
+}

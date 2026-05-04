@@ -1,0 +1,34 @@
+// Public API surface for @swarm/core.
+// Anything not re-exported here is internal and not part of the contract.
+
+export { Conductor } from "./conductor/index.ts";
+export type { ConductorConfig } from "./conductor/index.ts";
+
+export type { FrontierCLI, Subtask, RepoContext, Patch, FrontierEvent, Complexity } from "./frontier/index.ts";
+export { ClaudeFrontier, CodexFrontier, PLANNER_SYSTEM, EXECUTOR_SYSTEM } from "./frontier/index.ts";
+export type { ClaudeFrontierOptions, CodexFrontierOptions } from "./frontier/index.ts";
+
+export type { WorkerBackend, WorkerTask, WorkerResult } from "./worker/index.ts";
+export {
+  WorkerError,
+  WorkerPatchConflictError,
+  WorkerAuthFailedError,
+  WorkerAllModelsFailedError,
+  WorkerModelMissingError,
+  OpenCodeGoBackend,
+  OllamaBackend,
+  WORKER_SYSTEM
+} from "./worker/index.ts";
+export type { OpenCodeGoOptions, OllamaOptions } from "./worker/index.ts";
+
+export { Router } from "./router/index.ts";
+export type { Destination } from "./router/index.ts";
+
+export type { Update } from "./ipc/index.ts";
+export { newId } from "./ipc/index.ts";
+
+export { openStore } from "./persist/index.ts";
+export type { SwarmStore, OpenStoreOptions, Session, Turn, WorkerRow } from "./persist/index.ts";
+
+export { GitApplyMutex, gitRun, gitSerial } from "./git/index.ts";
+export type { GitRunOptions, GitRunResult } from "./git/index.ts";
