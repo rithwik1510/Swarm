@@ -35,3 +35,6 @@ export type { GitRunOptions, GitRunResult } from "./git/index.ts";
 
 export { applyUpdateToStore } from "./persist/bridge.ts";
 export type { BridgeContext } from "./persist/bridge.ts";
+
+export { stagingDiff, mergeStagingIntoBranch } from "./conductor/merge.ts";
+export type { DiffOpts, MergeOpts, MergeResult } from "./conductor/merge.ts";
