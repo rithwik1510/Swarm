@@ -103,7 +103,11 @@ export class Conductor {
 
         let result: WorkerResult;
         try {
-          result = await this.workerBackend.run(task, ac.signal);
+          result = await this.workerBackend.run(task, ac.signal, (e) => {
+            if (e.type === "model_locked") {
+              push({ type: "worker_model_locked", workerId: w!.workerId, backend: this.workerBackend.name, model: e.model });
+            }
+          });
         } catch (err) {
           push({ type: "worker_failed", workerId: w.workerId, error: (err as Error).message });
           retagAsHard(sub);
@@ -147,7 +151,12 @@ export class Conductor {
         const patch = await this.frontier.execute(
           fsub,
           set!.frontier,
-          extraContext.length > 0 ? extraContext : undefined
+          extraContext.length > 0 ? extraContext : undefined,
+          (e) => {
+            if (e.type === "model_locked") {
+              push({ type: "frontier_model_locked", subtaskId: fsub.id, cli: e.cli, model: e.model });
+            }
+          }
         );
         totalCost += patch.costUsd ?? 0;
         completed.add(fsub.id);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitRun } from "../git/wrapper.ts";
 import { Conductor } from "./index.ts";
-import type { FrontierCLI, Subtask, RepoContext, Patch, FrontierEvent } from "../frontier/index.ts";
+import type { FrontierCLI, Subtask, RepoContext, Patch, FrontierEvent, FrontierExecEvent } from "../frontier/index.ts";
 import type { WorkerBackend, WorkerTask, WorkerResult } from "../worker/index.ts";
 import type { Update } from "../ipc/types.ts";
 
@@ -188,4 +188,63 @@ test("Conductor: depends_on causes sequential dispatch (t1 strictly before t2)",
   const conductor = new Conductor({ frontier: stubFrontier(plan), workerBackend: trackingWorker, repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
   for await (const _ of conductor.run("x", new AbortController().signal)) {}
   expect(order).toEqual(["t1", "t2"]);
+}, 30_000);
+
+test("Conductor: worker_model_locked is emitted when backend invokes onEvent callback", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const lockingWorker: WorkerBackend = {
+    name: "locking",
+    async run(task: WorkerTask, _s: AbortSignal, onEvent): Promise<WorkerResult> {
+      if (onEvent) onEvent({ type: "model_locked", model: "kimi-k2.5" });
+      const file = join(task.worktreePath, `${task.subtaskId}.txt`);
+      writeFileSync(file, `worked\n`);
+      await gitRun(["add", "."], { cwd: task.worktreePath });
+      const diff = await gitRun(["diff", "--cached", "--no-color"], { cwd: task.worktreePath });
+      const p = join(task.worktreePath, "result.patch");
+      writeFileSync(p, diff.stdout);
+      return { workerId: task.id, status: "done", filesChanged: [`${task.subtaskId}.txt`], patchPath: p, stdoutTail: "", exitCode: 0, modelUsed: "kimi-k2.5", costUsd: 0.001, durationMs: 5 };
+    }
+  };
+  const plan: Subtask[] = [{ id:"t1", desc:"x", complexity:"easy", fileSet:["a"], dependsOn:[] }];
+  const conductor = new Conductor({ frontier: stubFrontier(plan), workerBackend: lockingWorker, repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const events: Update[] = [];
+  for await (const u of conductor.run("x", new AbortController().signal)) events.push(u);
+  const lockEvt = events.find(e => e.type === "worker_model_locked");
+  expect(lockEvt).toBeDefined();
+  if (lockEvt && lockEvt.type === "worker_model_locked") {
+    expect(lockEvt.model).toBe("kimi-k2.5");
+    expect(lockEvt.backend).toBe("locking");
+  }
+}, 30_000);
+
+test("Conductor: frontier_model_locked is emitted when frontier invokes onEvent callback", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [{ id:"t1", desc:"hard task", complexity:"hard", fileSet:["a"], dependsOn:[] }];
+  const lockingFrontier: FrontierCLI = {
+    plan: async () => plan,
+    execute: async (s: Subtask, wp: string, _ctx?: string, onEvent?: (e: FrontierExecEvent) => void): Promise<Patch> => {
+      if (onEvent) onEvent({ type: "model_locked", cli: "claude", model: "sonnet" });
+      const file = join(wp, `f-${s.id}.txt`);
+      writeFileSync(file, `f\n`);
+      await gitRun(["add", "."], { cwd: wp });
+      await gitRun(["commit", "-m", `f-${s.id}`], { cwd: wp });
+      const diff = await gitRun(["format-patch", "-1", "--stdout"], { cwd: wp });
+      const p = join(wp, `result-${s.id}.patch`);
+      writeFileSync(p, diff.stdout);
+      return { patchPath: p, filesChanged: [`f-${s.id}.txt`], costUsd: 0.05 };
+    },
+    stream: async function* (): AsyncIterable<FrontierEvent> { yield { type: "turn_end" }; },
+    close: async () => {}
+  };
+  const conductor = new Conductor({ frontier: lockingFrontier, workerBackend: makeStubWorker(), repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const events: Update[] = [];
+  for await (const u of conductor.run("x", new AbortController().signal)) events.push(u);
+  const lockEvt = events.find(e => e.type === "frontier_model_locked");
+  expect(lockEvt).toBeDefined();
+  if (lockEvt && lockEvt.type === "frontier_model_locked") {
+    expect(lockEvt.cli).toBe("claude");
+    expect(lockEvt.model).toBe("sonnet");
+  }
 }, 30_000);
