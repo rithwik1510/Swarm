@@ -1,0 +1,241 @@
+import type { FrontierCLI, Subtask } from "../frontier/index.ts";
+import type { WorkerBackend, WorkerTask, WorkerResult } from "../worker/index.ts";
+import type { Update } from "../ipc/types.ts";
+import { Router } from "../router/index.ts";
+import { newId } from "../ipc/id.ts";
+import { GitApplyMutex } from "../git/mutex.ts";
+import { createWorktreeSet, removeWorktreeSet, addWorker, removeWorker, type WorktreeSet } from "./worktrees.ts";
+import { buildRepoContext } from "./repo-context.ts";
+import { buildContextBrief, buildFrontierOssFeedback, type OssFeedbackEntry } from "../worker/file-edit.ts";
+import { pickNextWorkerSubtask, pickNextFrontierSubtask } from "./dispatch.ts";
+import { applyWorkerPatch, rebaseStagingOnFrontier } from "./staging.ts";
+
+export interface ConductorConfig {
+  frontier: FrontierCLI;
+  workerBackend: WorkerBackend;
+  /** Absolute path to the user's repo root. */
+  repoRoot: string;
+  /** Absolute path under which session worktrees are created. */
+  swarmHome: string;
+  /** Cap on parallel OSS workers. Default 1 (serial; context-continuity rationale). */
+  maxConcurrent?: number;
+  /** Periodic staging-rebase tick in ms. Default 30_000. */
+  rebaseIntervalMs?: number;
+}
+
+export class Conductor {
+  private readonly frontier: FrontierCLI;
+  private readonly workerBackend: WorkerBackend;
+  private readonly repoRoot: string;
+  private readonly swarmHome: string;
+  private readonly maxConcurrent: number;
+  private readonly rebaseIntervalMs: number;
+
+  constructor(cfg: ConductorConfig) {
+    this.frontier = cfg.frontier;
+    this.workerBackend = cfg.workerBackend;
+    this.repoRoot = cfg.repoRoot;
+    this.swarmHome = cfg.swarmHome;
+    this.maxConcurrent = cfg.maxConcurrent ?? 1;
+    this.rebaseIntervalMs = cfg.rebaseIntervalMs ?? 30_000;
+  }
+
+  async *run(userTask: string, signal: AbortSignal): AsyncIterable<Update> {
+    const sessionId = newId();
+    const router = new Router();
+    const mutex = new GitApplyMutex();
+
+    // All session state lives here — no class fields, no cross-session leakage.
+    const plan: Subtask[] = [];
+    const completed = new Set<string>();
+    const running = new Set<string>();
+    const ossFeedbackQueue: OssFeedbackEntry[] = [];
+    const events: Update[] = [];
+    const inflight = new Set<Promise<void>>();
+    let totalCost = 0;
+    let workerBusy = false;
+    let frontierBusy = false;
+
+    const push = (u: Update) => events.push(u);
+
+    // Track every spawned async task. The `.catch(() => {})` wrapper means
+    // Promise.race([...inflight, tick]) never rejects — runWorker/runFrontier
+    // handle their own errors internally.
+    const track = (p: Promise<void>): Promise<void> => {
+      const safe: Promise<void> = p.catch(() => {});
+      inflight.add(safe);
+      safe.finally(() => { inflight.delete(safe); });
+      return safe;
+    };
+
+    const retagAsHard = (sub: Subtask) => {
+      const retagged = router.retagAsHard(sub);
+      const idx = plan.findIndex(s => s.id === sub.id);
+      if (idx >= 0) plan[idx] = retagged;
+    };
+
+    // Abort coordination: ac is our internal controller; parent signal propagates into it.
+    const ac = new AbortController();
+    const onParent = () => ac.abort();
+    signal.addEventListener("abort", onParent, { once: true });
+
+    let set: WorktreeSet | null = null;
+    let rebaseTimer: ReturnType<typeof setInterval> | null = null;
+
+    // Single OSS worker lifecycle.
+    // CRITICAL: applyWorkerPatch runs BEFORE workerBusy=false so the next
+    // dispatch sees up-to-date staging (apply-before-release ordering invariant).
+    const runWorker = async (sub: Subtask): Promise<void> => {
+      const workerId = `w-${sub.id}`;
+      router.reserve(workerId, sub.fileSet);
+      running.add(sub.id);
+      let w: { workerId: string; path: string; branch: string } | null = null;
+      try {
+        w = await addWorker(set!, this.repoRoot, workerId, mutex);
+        push({ type: "worker_spawn", workerId: w.workerId, subtaskId: sub.id, backend: this.workerBackend.name, model: "auto" });
+
+        // Rebuild brief on every dispatch — reflects the current completed set.
+        const contextBrief = buildContextBrief({ userTask, allSubtasks: plan, completedIds: completed });
+        const task: WorkerTask = {
+          id: w.workerId, subtaskId: sub.id, desc: sub.desc,
+          fileSet: sub.fileSet, worktreePath: w.path, contextBrief
+        };
+
+        let result: WorkerResult;
+        try {
+          result = await this.workerBackend.run(task, ac.signal);
+        } catch (err) {
+          push({ type: "worker_failed", workerId: w.workerId, error: (err as Error).message });
+          retagAsHard(sub);
+          return;
+        }
+
+        if (result.status !== "done" || !result.patchPath) {
+          push({ type: "worker_failed", workerId: w.workerId, error: result.stdoutTail || "worker reported failed" });
+          retagAsHard(sub);
+          return;
+        }
+
+        // Apply BEFORE releasing the slot — guarantees the next worker's
+        // worktree branches from staging that already includes this patch.
+        const applyResult = await applyWorkerPatch({ stagingPath: set!.staging, patchPath: result.patchPath, mutex });
+        if (!applyResult.applied) {
+          push({ type: "worker_failed", workerId: w.workerId, error: `apply failed: ${applyResult.reason}` });
+          retagAsHard(sub);
+          return;
+        }
+
+        totalCost += result.costUsd;
+        completed.add(sub.id);
+        ossFeedbackQueue.push({ subtask: sub, filesChanged: result.filesChanged });
+        push({ type: "worker_done", workerId: w.workerId, result });
+      } finally {
+        router.release(workerId);
+        running.delete(sub.id);
+        workerBusy = false;
+        if (w) await removeWorker(set!, this.repoRoot, w.workerId, mutex).catch(() => {});
+      }
+    };
+
+    // Single Frontier executor lifecycle.
+    // OSS feedback flows in via extraContext — never mutates subtask.desc.
+    const runFrontier = async (fsub: Subtask): Promise<void> => {
+      running.add(fsub.id);
+      try {
+        const drained = ossFeedbackQueue.splice(0, ossFeedbackQueue.length);
+        const extraContext = buildFrontierOssFeedback({ completedSinceLastFrontierCall: drained });
+        const patch = await this.frontier.execute(
+          fsub,
+          set!.frontier,
+          extraContext.length > 0 ? extraContext : undefined
+        );
+        totalCost += patch.costUsd ?? 0;
+        completed.add(fsub.id);
+        push({ type: "frontier_done", subtaskId: fsub.id, patchPath: patch.patchPath });
+      } catch (err) {
+        push({ type: "worker_failed", workerId: `frontier-${fsub.id}`, error: (err as Error).message });
+      } finally {
+        running.delete(fsub.id);
+        frontierBusy = false;
+      }
+    };
+
+    yield { type: "session_started", sessionId, userTask };
+
+    try {
+      set = await createWorktreeSet({ repoRoot: this.repoRoot, swarmHome: this.swarmHome, sessionId, mutex });
+
+      const ctx = await buildRepoContext(set.frontier);
+      const planned = await this.frontier.plan(userTask, ctx);
+      plan.push(...planned);
+      push({ type: "plan_ready", plan: [...plan] });
+
+      rebaseTimer = setInterval(() => {
+        if (!set || ac.signal.aborted) return;
+        rebaseStagingOnFrontier({ stagingPath: set.staging, frontierBranch: set.frontierBranch, mutex })
+          .then(r => { if (r.ok) push({ type: "staging_rebased" }); })
+          .catch(() => {});
+      }, this.rebaseIntervalMs);
+
+      // Main dispatch loop — wakes on ANY in-flight task settling or 25ms tick.
+      while (!ac.signal.aborted) {
+        // Drain queued events first.
+        while (events.length > 0) yield events.shift()!;
+
+        // Try to dispatch one OSS worker.
+        if (!workerBusy) {
+          const sub = pickNextWorkerSubtask(plan, completed, running, router);
+          if (sub) {
+            workerBusy = true;
+            track(runWorker(sub));
+          }
+        }
+
+        // Try to dispatch one Frontier executor (runs concurrent with OSS worker).
+        if (!frontierBusy) {
+          const fsub = pickNextFrontierSubtask(plan, completed, running);
+          if (fsub) {
+            frontierBusy = true;
+            track(runFrontier(fsub));
+          }
+        }
+
+        // Termination: nothing in-flight, no queued events, nothing left to dispatch.
+        if (inflight.size === 0 && events.length === 0) {
+          const moreW = pickNextWorkerSubtask(plan, completed, running, router);
+          const moreF = pickNextFrontierSubtask(plan, completed, running);
+          if (!moreW && !moreF) break;
+        }
+
+        // Wait for any in-flight task to settle, or a 25ms safety tick.
+        const tick = new Promise<void>(r => setTimeout(r, 25));
+        if (inflight.size > 0) {
+          await Promise.race<void>([...inflight, tick]);
+        } else {
+          await tick;
+        }
+      }
+
+      // Drain remaining events pushed since the last drain.
+      while (events.length > 0) yield events.shift()!;
+    } finally {
+      // Cleanup ordering (invariant: must be in this order):
+      // 1. Detach parent abort listener
+      // 2. Abort internal controller (winds down in-flight workers/frontier)
+      // 3. Stop rebase timer
+      // 4. Wait for all in-flight tasks to settle
+      // 5. Drain any final events
+      // 6. Close frontier subprocess
+      // 7. Remove worktrees
+      signal.removeEventListener("abort", onParent);
+      ac.abort();
+      if (rebaseTimer) clearInterval(rebaseTimer);
+      if (inflight.size > 0) await Promise.allSettled([...inflight]);
+      while (events.length > 0) yield events.shift()!;
+      try { await this.frontier.close(); } catch {}
+      if (set) await removeWorktreeSet(set, this.repoRoot, mutex).catch(() => {});
+    }
+
+    yield { type: "session_done", sessionId, totalCostUsd: totalCost };
+  }
+}

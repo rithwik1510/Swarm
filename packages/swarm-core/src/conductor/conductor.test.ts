@@ -1,0 +1,191 @@
+import { test, expect } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gitRun } from "../git/wrapper.ts";
+import { Conductor } from "./index.ts";
+import type { FrontierCLI, Subtask, RepoContext, Patch, FrontierEvent } from "../frontier/index.ts";
+import type { WorkerBackend, WorkerTask, WorkerResult } from "../worker/index.ts";
+import type { Update } from "../ipc/types.ts";
+
+async function makeRepo(): Promise<string> {
+  const repo = mkdtempSync(join(tmpdir(), "cond-"));
+  await gitRun(["init", "-b", "main"], { cwd: repo });
+  await gitRun(["config", "user.email", "t@t"], { cwd: repo });
+  await gitRun(["config", "user.name", "t"], { cwd: repo });
+  writeFileSync(join(repo, "README"), "x\n");
+  await gitRun(["add", "."], { cwd: repo });
+  await gitRun(["commit", "-m", "init"], { cwd: repo });
+  return repo;
+}
+
+// Stub Frontier: captures extraContext it was called with (for OSS feedback assertions).
+// close() pushes "__closed__" so tests can verify it was called.
+function stubFrontier(plan: Subtask[], capture?: { extras: string[] }): FrontierCLI {
+  return {
+    plan: async (_u: string, _c: RepoContext) => plan,
+    execute: async (s: Subtask, wp: string, extraContext?: string): Promise<Patch> => {
+      if (capture) capture.extras.push(extraContext ?? "");
+      const file = join(wp, `frontier-${s.id}.txt`);
+      writeFileSync(file, `frontier touched ${s.id}\n`);
+      await gitRun(["add", "."], { cwd: wp });
+      await gitRun(["commit", "-m", `f-${s.id}`], { cwd: wp });
+      const diff = await gitRun(["format-patch", "-1", "--stdout"], { cwd: wp });
+      const p = join(wp, `result-${s.id}.patch`);
+      writeFileSync(p, diff.stdout);
+      return { patchPath: p, filesChanged: [`frontier-${s.id}.txt`], costUsd: 0.05 };
+    },
+    stream: async function* (): AsyncIterable<FrontierEvent> { yield { type: "turn_end" }; },
+    close: async () => { if (capture) capture.extras.push("__closed__"); }
+  };
+}
+
+// Stub Worker: captures contextBrief it received, produces a real non-empty patch.
+function makeStubWorker(captureBriefs?: string[]): WorkerBackend {
+  return {
+    name: "stub",
+    async run(task: WorkerTask, _signal: AbortSignal): Promise<WorkerResult> {
+      if (captureBriefs) captureBriefs.push(task.contextBrief ?? "");
+      const file = join(task.worktreePath, `${task.subtaskId}.txt`);
+      writeFileSync(file, `worked on ${task.subtaskId}\n`);
+      await gitRun(["add", "."], { cwd: task.worktreePath });
+      const diff = await gitRun(["diff", "--cached", "--no-color"], { cwd: task.worktreePath });
+      const p = join(task.worktreePath, "result.patch");
+      writeFileSync(p, diff.stdout);
+      return {
+        workerId: task.id, status: "done", filesChanged: [`${task.subtaskId}.txt`],
+        patchPath: p, stdoutTail: "", exitCode: 0, modelUsed: "stub", costUsd: 0.002, durationMs: 10
+      };
+    }
+  };
+}
+
+test("Conductor: 2 easy tasks → plan_ready + 2 worker_done + session_done (in order)", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [
+    { id:"t1", desc:"task one", complexity:"easy", fileSet:["a.ts"], dependsOn:[] },
+    { id:"t2", desc:"task two", complexity:"easy", fileSet:["b.ts"], dependsOn:[] }
+  ];
+  const conductor = new Conductor({ frontier: stubFrontier(plan), workerBackend: makeStubWorker(), repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const events: Update[] = [];
+  for await (const u of conductor.run("rename foo to bar", new AbortController().signal)) events.push(u);
+  const types = events.map(e => e.type);
+  expect(types[0]).toBe("session_started");
+  expect(types).toContain("plan_ready");
+  expect(events.filter(e => e.type === "worker_spawn").length).toBe(2);
+  expect(events.filter(e => e.type === "worker_done").length).toBe(2);
+  expect(types[types.length - 1]).toBe("session_done");
+  // Ordering: every worker_spawn precedes its matching worker_done
+  const idxSpawn1 = types.indexOf("worker_spawn");
+  const idxDone1 = types.indexOf("worker_done");
+  expect(idxSpawn1).toBeLessThan(idxDone1);
+}, 30_000);
+
+test("Conductor: contextBrief is injected into every worker task", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [
+    { id:"t1", desc:"first",  complexity:"easy", fileSet:["a"], dependsOn:[] },
+    { id:"t2", desc:"second", complexity:"easy", fileSet:["b"], dependsOn:["t1"] }
+  ];
+  const briefs: string[] = [];
+  const conductor = new Conductor({ frontier: stubFrontier(plan), workerBackend: makeStubWorker(briefs), repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  for await (const _ of conductor.run("rename foo to bar everywhere", new AbortController().signal)) {}
+  expect(briefs.length).toBe(2);
+  expect(briefs[0]).toContain("rename foo to bar");
+  expect(briefs[1]).toContain("rename foo to bar");
+  // Second brief must show t1 as COMPLETED (apply-before-release ordering).
+  expect(briefs[1]).toContain("t1");
+  expect(briefs[1]).toContain("COMPLETED");
+}, 30_000);
+
+test("Conductor: OSS feedback flows into FrontierCLI.execute as extraContext", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [
+    { id:"t1", desc:"easy work", complexity:"easy", fileSet:["a"], dependsOn:[] },
+    { id:"t2", desc:"hard work", complexity:"hard", fileSet:["b"], dependsOn:["t1"] }
+  ];
+  const capture = { extras: [] as string[] };
+  const conductor = new Conductor({ frontier: stubFrontier(plan, capture), workerBackend: makeStubWorker(), repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  for await (const _ of conductor.run("x", new AbortController().signal)) {}
+  const realCalls = capture.extras.filter(e => e !== "__closed__");
+  expect(realCalls.length).toBe(1);
+  expect(realCalls[0]).toContain("t1");
+  expect(capture.extras).toContain("__closed__");
+}, 30_000);
+
+test("Conductor: worker producing empty patch is retagged-as-hard and routed to frontier", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const emptyWorker: WorkerBackend = {
+    name: "empty",
+    async run(task: WorkerTask, _s: AbortSignal): Promise<WorkerResult> {
+      const p = join(task.worktreePath, "result.patch");
+      writeFileSync(p, "");
+      return { workerId: task.id, status: "done", filesChanged: [], patchPath: p, stdoutTail: "", exitCode: 0, modelUsed: "empty", costUsd: 0, durationMs: 1 };
+    }
+  };
+  const plan: Subtask[] = [{ id:"t1", desc:"do nothing", complexity:"easy", fileSet:["a"], dependsOn:[] }];
+  const capture = { extras: [] as string[] };
+  const conductor = new Conductor({ frontier: stubFrontier(plan, capture), workerBackend: emptyWorker, repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const events: Update[] = [];
+  for await (const u of conductor.run("x", new AbortController().signal)) events.push(u);
+  expect(events.some(e => e.type === "worker_failed")).toBe(true);
+  expect(events.some(e => e.type === "frontier_done")).toBe(true);
+}, 30_000);
+
+test("Conductor: abort mid-session still emits session_done and calls frontier.close", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const slowWorker: WorkerBackend = {
+    name: "slow",
+    async run(task: WorkerTask, signal: AbortSignal): Promise<WorkerResult> {
+      await new Promise<void>((res, rej) => {
+        const t = setTimeout(res, 10_000);
+        signal.addEventListener("abort", () => { clearTimeout(t); rej(new Error("aborted")); }, { once: true });
+      });
+      const p = join(task.worktreePath, "result.patch");
+      writeFileSync(p, "x");
+      return { workerId: task.id, status: "done", filesChanged: [], patchPath: p, stdoutTail: "", exitCode: 0, modelUsed: "slow", costUsd: 0, durationMs: 0 };
+    }
+  };
+  const plan: Subtask[] = [{ id:"t1", desc:"slow task", complexity:"easy", fileSet:["a"], dependsOn:[] }];
+  const capture = { extras: [] as string[] };
+  const conductor = new Conductor({ frontier: stubFrontier(plan, capture), workerBackend: slowWorker, repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const ac = new AbortController();
+  const events: Update[] = [];
+  const iter = conductor.run("x", ac.signal);
+  setTimeout(() => ac.abort(), 150);
+  for await (const u of iter) events.push(u);
+  expect(events[0].type).toBe("session_started");
+  expect(events[events.length - 1].type).toBe("session_done");
+  expect(capture.extras).toContain("__closed__");
+}, 15_000);
+
+test("Conductor: depends_on causes sequential dispatch (t1 strictly before t2)", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const order: string[] = [];
+  const trackingWorker: WorkerBackend = {
+    name: "tracking",
+    async run(task: WorkerTask, _signal: AbortSignal): Promise<WorkerResult> {
+      order.push(task.subtaskId);
+      const file = join(task.worktreePath, `${task.subtaskId}.txt`);
+      writeFileSync(file, `${task.subtaskId}\n`);
+      await gitRun(["add", "."], { cwd: task.worktreePath });
+      const diff = await gitRun(["diff", "--cached", "--no-color"], { cwd: task.worktreePath });
+      const p = join(task.worktreePath, "result.patch");
+      writeFileSync(p, diff.stdout);
+      return { workerId: task.id, status: "done", filesChanged: [`${task.subtaskId}.txt`], patchPath: p, stdoutTail: "", exitCode: 0, modelUsed: "t", costUsd: 0, durationMs: 5 };
+    }
+  };
+  const plan: Subtask[] = [
+    { id:"t2", desc:"b", complexity:"easy", fileSet:["b"], dependsOn:["t1"] },
+    { id:"t1", desc:"a", complexity:"easy", fileSet:["a"], dependsOn:[] }
+  ];
+  const conductor = new Conductor({ frontier: stubFrontier(plan), workerBackend: trackingWorker, repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  for await (const _ of conductor.run("x", new AbortController().signal)) {}
+  expect(order).toEqual(["t1", "t2"]);
+}, 30_000);
