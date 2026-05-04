@@ -32,3 +32,6 @@ export type { SwarmStore, OpenStoreOptions, Session, Turn, WorkerRow } from "./p
 
 export { GitApplyMutex, gitRun, gitSerial } from "./git/index.ts";
 export type { GitRunOptions, GitRunResult } from "./git/index.ts";
+
+export { applyUpdateToStore } from "./persist/bridge.ts";
+export type { BridgeContext } from "./persist/bridge.ts";

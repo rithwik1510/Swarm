@@ -71,6 +71,7 @@ export interface SwarmStore {
     stdoutTail: string,
     patchApplied: boolean
   ): Promise<void>;
+  lockWorkerModel(id: string, modelUsed: string): Promise<void>;
   recentSessions(limit: number): Promise<Session[]>;
   close(): void;
 }
@@ -110,6 +111,12 @@ export function openStore(opts: OpenStoreOptions): SwarmStore {
     async finishWorker(id, endedAt, status, durationMs, costUsd, stdoutTail, patchApplied) {
       db.update(workers)
         .set({ endedAt, status, durationMs, costUsd, stdoutTail, patchApplied })
+        .where(eq(workers.id, id))
+        .run();
+    },
+    async lockWorkerModel(id, modelUsed) {
+      db.update(workers)
+        .set({ modelUsed })
         .where(eq(workers.id, id))
         .run();
     },
