@@ -24,3 +24,6 @@ export type FrontierEvent =
   | { type: "text"; chunk: string }
   | { type: "tool_call"; name: string; argsPreview: string }
   | { type: "turn_end" };
+
+export type FrontierExecEvent =
+  | { type: "model_locked"; cli: string; model: string };

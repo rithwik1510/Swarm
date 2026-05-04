@@ -1,5 +1,5 @@
-export type { Complexity, Subtask, RepoContext, Patch, FrontierEvent } from "./types.ts";
-import type { Subtask, RepoContext, Patch, FrontierEvent } from "./types.ts";
+export type { Complexity, Subtask, RepoContext, Patch, FrontierEvent, FrontierExecEvent } from "./types.ts";
+import type { Subtask, RepoContext, Patch, FrontierEvent, FrontierExecEvent } from "./types.ts";
 export { ClaudeFrontier } from "./claude.ts";
 export type { ClaudeFrontierOptions } from "./claude.ts";
 export { CodexFrontier } from "./codex.ts";
@@ -9,15 +9,11 @@ export { PLANNER_SYSTEM, EXECUTOR_SYSTEM, buildPlannerUser, buildExecutorUser } 
 /**
  * The Frontier CLI adapter contract. v0 ships two implementations:
  * `codex.ts` and `claude.ts`. Each one wraps a user-installed CLI as a
- * subprocess via `@lydell/node-pty` — we never read OAuth tokens.
+ * subprocess via Bun.spawn pipe mode — we never read OAuth tokens.
  *
- * Behavior under PTY (marker emission vs plan-only fallback) is decided
- * per-CLI by spike #2 / #3. The shape below tolerates both modes:
- *   - marker mode: `plan()` parses a `swarm-plan` fence; `execute()` runs
- *     one hard subtask per call.
- *   - plan-only mode: same `plan()` call; `execute()` is identical.
- * The difference is only in WHEN the planner is invoked (once per session
- * vs once per turn). The Conductor handles both.
+ * The optional `onEvent` callback on `execute()` lets the adapter announce
+ * internal milestones (currently: which model it locked in) so the Conductor
+ * can surface them as Update events without polling.
  */
 export interface FrontierCLI {
   /**
@@ -30,7 +26,12 @@ export interface FrontierCLI {
    * Executor role. Runs ONE hard or extra-hard subtask autonomously in
    * the given worktree. Returns the produced patch.
    */
-  execute(subtask: Subtask, worktreePath: string, extraContext?: string): Promise<Patch>;
+  execute(
+    subtask: Subtask,
+    worktreePath: string,
+    extraContext?: string,
+    onEvent?: (e: FrontierExecEvent) => void
+  ): Promise<Patch>;
 
   /**
    * Live event stream from a running execute() call, for TUI updates.

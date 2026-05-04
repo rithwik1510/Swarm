@@ -1,4 +1,5 @@
-import type { FrontierCLI, Subtask, RepoContext, Patch, FrontierEvent } from "./types.ts";
+import type { Subtask, RepoContext, Patch, FrontierEvent, FrontierExecEvent } from "./types.ts";
+import type { FrontierCLI } from "./index.ts";
 import { runProc, extractFencedJson } from "../proc/index.ts";
 import { PLANNER_SYSTEM, buildPlannerUser } from "./prompts.ts";
 import { gitRun } from "../git/wrapper.ts";
@@ -66,7 +67,14 @@ export class CodexFrontier implements FrontierCLI {
     return first as Subtask[];
   }
 
-  async execute(subtask: Subtask, worktreePath: string, extraContext?: string): Promise<Patch> {
+  async execute(
+    subtask: Subtask,
+    worktreePath: string,
+    extraContext?: string,
+    onEvent?: (e: FrontierExecEvent) => void
+  ): Promise<Patch> {
+    if (onEvent) onEvent({ type: "model_locked", cli: "codex", model: this.opts.model || "default" });
+
     const basePrompt = `Apply the following subtask in the current working directory. Make the file edits directly.
 
 Subtask: ${subtask.desc}
