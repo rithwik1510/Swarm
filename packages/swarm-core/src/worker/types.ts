@@ -61,3 +61,6 @@ export class WorkerModelMissingError extends WorkerError {
     this.name = "WorkerModelMissingError";
   }
 }
+
+export type WorkerEvent =
+  | { type: "model_locked"; model: string };

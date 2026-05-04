@@ -1,4 +1,4 @@
-import type { WorkerBackend, WorkerTask, WorkerResult } from "./types.ts";
+import type { WorkerBackend, WorkerTask, WorkerResult, WorkerEvent } from "./types.ts";
 import { WorkerAuthFailedError, WorkerAllModelsFailedError, WorkerError } from "./types.ts";
 import { callChatCompletions } from "./openai-compat.ts";
 import { WORKER_SYSTEM, buildWorkerUserMessage, readWorkerFiles, applyWorkerOutput } from "./file-edit.ts";
@@ -39,7 +39,7 @@ export class OpenCodeGoBackend implements WorkerBackend {
     };
   }
 
-  async run(task: WorkerTask, signal: AbortSignal): Promise<WorkerResult> {
+  async run(task: WorkerTask, signal: AbortSignal, onEvent?: (e: WorkerEvent) => void): Promise<WorkerResult> {
     const start = Date.now();
     const seedFiles = readWorkerFiles(task);
     const userMsg = buildWorkerUserMessage({ task, files: seedFiles, contextBrief: task.contextBrief });
@@ -65,6 +65,7 @@ export class OpenCodeGoBackend implements WorkerBackend {
           }
         );
 
+        if (onEvent) onEvent({ type: "model_locked", model: resp.model ?? model });
         const content = resp.choices?.[0]?.message?.content ?? "";
         const written = applyWorkerOutput(content, task.worktreePath);
 
