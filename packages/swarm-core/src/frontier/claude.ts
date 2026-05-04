@@ -1,0 +1,146 @@
+import type { FrontierCLI, Subtask, RepoContext, Patch, FrontierEvent } from "./types.ts";
+import { runProc, extractLastJsonObject, extractFencedJson } from "../proc/index.ts";
+import { PLANNER_SYSTEM, EXECUTOR_SYSTEM, buildPlannerUser } from "./prompts.ts";
+import { gitRun } from "../git/wrapper.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface ClaudeFrontierOptions {
+  /** Claude model to use. Per CLAUDE.md: default to "sonnet" for cost. */
+  model?: string;
+  /** Per-call timeout for plan() — default 120s. */
+  plannerTimeoutMs?: number;
+  /** Per-call timeout for execute() — default 600s (hard subtasks can be slow). */
+  executorTimeoutMs?: number;
+  /** Override the `claude` binary name / path. */
+  bin?: string;
+}
+
+/**
+ * FrontierCLI implementation backed by the Claude Code CLI in pipe mode.
+ *
+ * Flag set verified by spike #3 (findings/03-claude.md):
+ *   plan(): --max-turns 1 --output-format json --system-prompt <SYS> -p <USER>
+ *   execute(): --permission-mode acceptEdits --max-turns 8 --output-format json
+ *              --system-prompt <SYS> -p <USER>
+ */
+export class ClaudeFrontier implements FrontierCLI {
+  private readonly opts: Required<ClaudeFrontierOptions>;
+
+  constructor(opts: ClaudeFrontierOptions = {}) {
+    this.opts = {
+      model: opts.model ?? "sonnet",
+      plannerTimeoutMs: opts.plannerTimeoutMs ?? 120_000,
+      executorTimeoutMs: opts.executorTimeoutMs ?? 600_000,
+      bin: opts.bin ?? "claude"
+    };
+  }
+
+  async plan(userTask: string, repoCtx: RepoContext): Promise<Subtask[]> {
+    const userPrompt = buildPlannerUser({ userTask, repoTree: repoCtx.tree });
+
+    const result = await runProc({
+      cmd: this.opts.bin,
+      args: [
+        "--model", this.opts.model,
+        "--max-turns", "1",
+        "--output-format", "json",
+        "--system-prompt", PLANNER_SYSTEM,
+        "-p", userPrompt
+      ],
+      cwd: repoCtx.rootPath,
+      timeoutMs: this.opts.plannerTimeoutMs
+    });
+
+    if (result.exitCode !== 0) {
+      throw new Error(
+        `claude planner exited ${result.exitCode}` +
+          (result.timedOut ? " (timeout)" : "") +
+          `: ${tail(result.fullStdout, 400)}`
+      );
+    }
+
+    const envelope = extractLastJsonObject(result.fullStdout);
+    if (!envelope || typeof envelope !== "object") {
+      throw new Error(`claude planner: no JSON envelope on stdout: ${tail(result.fullStdout, 400)}`);
+    }
+    const env = envelope as Record<string, unknown>;
+    if (env.is_error === true) {
+      throw new Error(`claude planner returned is_error=true: ${String(env.result)}`);
+    }
+    const resultText = typeof env.result === "string" ? env.result : "";
+
+    const blocks = extractFencedJson(resultText, "swarm-plan");
+    const first = blocks[0];
+    if (!Array.isArray(first)) {
+      throw new Error(`claude planner: no swarm-plan fence found in result. result=${tail(resultText, 400)}`);
+    }
+    return first as Subtask[];
+  }
+
+  async execute(subtask: Subtask, worktreePath: string, extraContext?: string): Promise<Patch> {
+    const baseInstruction = `Apply the following subtask in the current working directory. Make the file edits directly. Do not ask for confirmation.
+
+Subtask: ${subtask.desc}
+
+Files in scope: ${subtask.fileSet.join(", ")}
+
+When the change is complete, print [DONE] on its own line.`;
+    const instruction = extraContext ? `${extraContext}\n\n${baseInstruction}` : baseInstruction;
+
+    const result = await runProc({
+      cmd: this.opts.bin,
+      args: [
+        "--model", this.opts.model,
+        "--permission-mode", "acceptEdits",
+        "--max-turns", "8",
+        "--output-format", "json",
+        "--system-prompt", EXECUTOR_SYSTEM,
+        "-p", instruction
+      ],
+      cwd: worktreePath,
+      timeoutMs: this.opts.executorTimeoutMs
+    });
+
+    if (result.exitCode !== 0) {
+      throw new Error(
+        `claude executor exited ${result.exitCode}` +
+          (result.timedOut ? " (timeout)" : "") +
+          `: ${tail(result.fullStdout, 400)}`
+      );
+    }
+
+    const envelope = extractLastJsonObject(result.fullStdout);
+    const costUsd =
+      envelope && typeof envelope === "object" && typeof (envelope as Record<string, unknown>).total_cost_usd === "number"
+        ? ((envelope as Record<string, unknown>).total_cost_usd as number)
+        : 0;
+
+    // Capture patch from worktree via git diff. Worker writes are inside
+    // the worktree (a separate git worktree managed by the Conductor).
+    const diff = await gitRun(["diff", "--no-color", "HEAD"], { cwd: worktreePath });
+    const patchPath = join(worktreePath, "result.patch");
+    writeFileSync(patchPath, diff.stdout);
+
+    const status = await gitRun(["diff", "--name-only", "HEAD"], { cwd: worktreePath });
+    const filesChanged = status.stdout.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.length > 0);
+
+    return { patchPath, filesChanged, costUsd };
+  }
+
+  async *stream(_execId: string): AsyncIterable<FrontierEvent> {
+    // v0: synchronous execute()/plan() are the entry points; live streaming
+    // events arrive via per-chunk onData hook on runProc, which the
+    // Conductor wires to its own Update emitter directly. This stub keeps
+    // the interface surface stable for v0.1 streaming work.
+    yield { type: "turn_end" };
+  }
+
+  async close(): Promise<void> {
+    // No persistent resources — each plan/execute spawns a fresh subprocess.
+  }
+}
+
+function tail(s: string, n: number): string {
+  return s.length <= n ? s : "..." + s.slice(-n);
+}
