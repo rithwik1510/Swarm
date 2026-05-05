@@ -41,3 +41,6 @@ export type { DiffOpts, MergeOpts, MergeResult } from "./conductor/merge.ts";
 
 export { loadConfig, saveConfig, defaultConfig } from "./adapters/config.ts";
 export type { SwarmConfig } from "./adapters/config.ts";
+
+export { resolveAdapters, ResolveError } from "./adapters/resolve.ts";
+export type { ResolveEnv, ResolvedAdapters } from "./adapters/resolve.ts";
