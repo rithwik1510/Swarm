@@ -63,4 +63,5 @@ export class WorkerModelMissingError extends WorkerError {
 }
 
 export type WorkerEvent =
-  | { type: "model_locked"; model: string };
+  | { type: "model_locked"; model: string }
+  | { type: "progress"; chunk: string };

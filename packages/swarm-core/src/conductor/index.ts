@@ -106,6 +106,8 @@ export class Conductor {
           result = await this.workerBackend.run(task, ac.signal, (e) => {
             if (e.type === "model_locked") {
               push({ type: "worker_model_locked", workerId: w!.workerId, backend: this.workerBackend.name, model: e.model });
+            } else if (e.type === "progress") {
+              push({ type: "worker_progress", workerId: w!.workerId, chunk: e.chunk });
             }
           });
         } catch (err) {
@@ -155,6 +157,8 @@ export class Conductor {
           (e) => {
             if (e.type === "model_locked") {
               push({ type: "frontier_model_locked", subtaskId: fsub.id, cli: e.cli, model: e.model });
+            } else if (e.type === "progress") {
+              push({ type: "frontier_msg", chunk: e.chunk });
             }
           }
         );

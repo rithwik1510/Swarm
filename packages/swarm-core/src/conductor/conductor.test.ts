@@ -248,3 +248,60 @@ test("Conductor: frontier_model_locked is emitted when frontier invokes onEvent 
     expect(lockEvt.model).toBe("sonnet");
   }
 }, 30_000);
+
+test("Conductor: worker progress chunk is relayed as worker_progress Update", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const streamingWorker: WorkerBackend = {
+    name: "streaming",
+    async run(task: WorkerTask, _s: AbortSignal, onEvent): Promise<WorkerResult> {
+      if (onEvent) onEvent({ type: "progress", chunk: "step 1\n" });
+      if (onEvent) onEvent({ type: "progress", chunk: "step 2\n" });
+      const file = join(task.worktreePath, `${task.subtaskId}.txt`);
+      writeFileSync(file, `worked\n`);
+      await gitRun(["add", "."], { cwd: task.worktreePath });
+      const diff = await gitRun(["diff", "--cached", "--no-color"], { cwd: task.worktreePath });
+      const p = join(task.worktreePath, "result.patch");
+      writeFileSync(p, diff.stdout);
+      return { workerId: task.id, status: "done", filesChanged: [`${task.subtaskId}.txt`], patchPath: p, stdoutTail: "", exitCode: 0, modelUsed: "stream", costUsd: 0, durationMs: 5 };
+    }
+  };
+  const plan: Subtask[] = [{ id:"t1", desc:"x", complexity:"easy", fileSet:["a"], dependsOn:[] }];
+  const conductor = new Conductor({ frontier: stubFrontier(plan), workerBackend: streamingWorker, repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const events: Update[] = [];
+  for await (const u of conductor.run("x", new AbortController().signal)) events.push(u);
+  const progress = events.filter(e => e.type === "worker_progress");
+  expect(progress.length).toBe(2);
+  if (progress[0].type === "worker_progress") expect(progress[0].chunk).toBe("step 1\n");
+  if (progress[1].type === "worker_progress") expect(progress[1].chunk).toBe("step 2\n");
+}, 30_000);
+
+test("Conductor: frontier progress chunk is relayed as frontier_msg Update", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [{ id:"t1", desc:"hard task", complexity:"hard", fileSet:["a"], dependsOn:[] }];
+  const streamingFrontier: FrontierCLI = {
+    plan: async () => plan,
+    execute: async (s: Subtask, wp: string, _ctx?: string, onEvent?: (e: FrontierExecEvent) => void): Promise<Patch> => {
+      if (onEvent) onEvent({ type: "progress", chunk: "thinking...\n" });
+      if (onEvent) onEvent({ type: "progress", chunk: "writing...\n" });
+      const file = join(wp, `f-${s.id}.txt`);
+      writeFileSync(file, `f\n`);
+      await gitRun(["add", "."], { cwd: wp });
+      await gitRun(["commit", "-m", `f-${s.id}`], { cwd: wp });
+      const diff = await gitRun(["format-patch", "-1", "--stdout"], { cwd: wp });
+      const p = join(wp, `result-${s.id}.patch`);
+      writeFileSync(p, diff.stdout);
+      return { patchPath: p, filesChanged: [`f-${s.id}.txt`], costUsd: 0.05 };
+    },
+    stream: async function* (): AsyncIterable<FrontierEvent> { yield { type: "turn_end" }; },
+    close: async () => {}
+  };
+  const conductor = new Conductor({ frontier: streamingFrontier, workerBackend: makeStubWorker(), repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const events: Update[] = [];
+  for await (const u of conductor.run("x", new AbortController().signal)) events.push(u);
+  const msgs = events.filter(e => e.type === "frontier_msg");
+  expect(msgs.length).toBe(2);
+  if (msgs[0].type === "frontier_msg") expect(msgs[0].chunk).toBe("thinking...\n");
+  if (msgs[1].type === "frontier_msg") expect(msgs[1].chunk).toBe("writing...\n");
+}, 30_000);

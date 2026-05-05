@@ -26,4 +26,5 @@ export type FrontierEvent =
   | { type: "turn_end" };
 
 export type FrontierExecEvent =
-  | { type: "model_locked"; cli: string; model: string };
+  | { type: "model_locked"; cli: string; model: string }
+  | { type: "progress"; chunk: string };
