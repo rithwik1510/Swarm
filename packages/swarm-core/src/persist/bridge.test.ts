@@ -12,6 +12,8 @@ function freshContext(overrides: Partial<BridgeContext> = {}): BridgeContext {
     projectPath: "/tmp/test",
     frontierCli: "claude",
     workerIdToRowId: new Map(),
+    workerStdouts: new Map(),
+    frontierTranscript: { value: "" },
     ...overrides
   };
 }
@@ -101,5 +103,32 @@ test("bridge: ignores unrelated event types without throwing", async () => {
   await applyUpdateToStore(store, { type: "staging_rebased" }, ctx);
   await applyUpdateToStore(store, { type: "frontier_msg", chunk: "..." }, ctx);
   await applyUpdateToStore(store, { type: "worker_progress", workerId: "x", chunk: "..." }, ctx);
+  store.close();
+});
+
+test("bridge: worker_progress accumulates into workerStdouts; drained on worker_done", async () => {
+  const store = openStore({ path: ":memory:" });
+  const ctx = freshContext();
+  await applyUpdateToStore(store, { type: "session_started", sessionId: ctx.sessionId, userTask: "t" }, ctx);
+  await applyUpdateToStore(store, { type: "plan_ready", plan: [{ id:"t1", desc:"x", complexity:"easy", fileSet:[], dependsOn:[] }] }, ctx);
+  await applyUpdateToStore(store, { type: "worker_spawn", workerId: "w1", subtaskId: "t1", backend: "stub", model: "auto" }, ctx);
+  await applyUpdateToStore(store, { type: "worker_progress", workerId: "w1", chunk: "hello " }, ctx);
+  await applyUpdateToStore(store, { type: "worker_progress", workerId: "w1", chunk: "world" }, ctx);
+  expect(ctx.workerStdouts.get("w1")).toBe("hello world");
+  await applyUpdateToStore(store, {
+    type: "worker_done", workerId: "w1",
+    result: { workerId: "w1", status: "done", filesChanged: [], patchPath: "", stdoutTail: "", exitCode: 0, modelUsed: "stub", costUsd: 0.001, durationMs: 5 }
+  }, ctx);
+  expect(ctx.workerStdouts.has("w1")).toBe(false);
+  store.close();
+});
+
+test("bridge: frontier_msg accumulates into frontierTranscript", async () => {
+  const store = openStore({ path: ":memory:" });
+  const ctx = freshContext();
+  await applyUpdateToStore(store, { type: "session_started", sessionId: ctx.sessionId, userTask: "t" }, ctx);
+  await applyUpdateToStore(store, { type: "frontier_msg", chunk: "thinking...\n" }, ctx);
+  await applyUpdateToStore(store, { type: "frontier_msg", chunk: "done.\n" }, ctx);
+  expect(ctx.frontierTranscript.value).toBe("thinking...\ndone.\n");
   store.close();
 });

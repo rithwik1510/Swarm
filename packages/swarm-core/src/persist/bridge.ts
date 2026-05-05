@@ -14,6 +14,10 @@ export interface BridgeContext {
   frontierCli: string;
   /** Maps Conductor's per-session workerId (e.g. "w-t1") to the persist row id. */
   workerIdToRowId: Map<string, string>;
+  /** Per-worker rolling stdout tail (drained on worker_done). v0: capped 4KB each. */
+  workerStdouts: Map<string, string>;
+  /** Session-level frontier transcript (drained on session_done). v0: capped 16KB. */
+  frontierTranscript: { value: string };
 }
 
 /**
@@ -80,10 +84,24 @@ export async function applyUpdateToStore(
       if (rowId) await store.lockWorkerModel(rowId, u.model);
       return;
     }
+    case "worker_progress": {
+      const prev = ctx.workerStdouts.get(u.workerId) ?? "";
+      const next = prev + u.chunk;
+      ctx.workerStdouts.set(u.workerId, next.length > 4096 ? next.slice(-4096) : next);
+      return;
+    }
+    case "frontier_msg": {
+      const prev = ctx.frontierTranscript.value;
+      const next = prev + u.chunk;
+      ctx.frontierTranscript.value = next.length > 16_384 ? next.slice(-16_384) : next;
+      return;
+    }
     case "worker_done": {
       const rowId = ctx.workerIdToRowId.get(u.workerId);
       if (rowId) {
-        await store.finishWorker(rowId, now, "done", u.result.durationMs, u.result.costUsd, u.result.stdoutTail, true);
+        const stdoutTail = ctx.workerStdouts.get(u.workerId) ?? u.result.stdoutTail ?? "";
+        await store.finishWorker(rowId, now, "done", u.result.durationMs, u.result.costUsd, stdoutTail, true);
+        ctx.workerStdouts.delete(u.workerId);
       }
       return;
     }
