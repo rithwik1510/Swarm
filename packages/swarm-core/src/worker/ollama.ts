@@ -1,4 +1,5 @@
-import type { WorkerBackend, WorkerTask, WorkerResult, WorkerEvent } from "./types.ts";
+import type { WorkerBackend } from "./index.ts";
+import type { WorkerTask, WorkerResult, WorkerEvent } from "./types.ts";
 import { WorkerModelMissingError } from "./types.ts";
 import { callChatCompletions } from "./openai-compat.ts";
 import { WORKER_SYSTEM, buildWorkerUserMessage, readWorkerFiles, applyWorkerOutput } from "./file-edit.ts";
