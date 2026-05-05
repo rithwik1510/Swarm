@@ -5,6 +5,7 @@ import { PLANNER_SYSTEM, buildPlannerUser } from "./prompts.ts";
 import { gitRun } from "../git/wrapper.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { commitWorktreeChanges } from "./claude.ts";
 
 export interface CodexFrontierOptions {
   /** Codex model. Default: undefined → user's CLI config picks. */
@@ -98,6 +99,8 @@ When the change is complete, print [DONE] on its own line.`;
           `: ${tail(result.fullStdout, 400)}`
       );
     }
+
+    await commitWorktreeChanges(worktreePath, `frontier: ${subtask.id} ${subtask.desc.slice(0, 60)}`);
 
     const diff = await gitRun(["diff", "--no-color", "HEAD"], { cwd: worktreePath });
     const patchPath = join(worktreePath, "result.patch");

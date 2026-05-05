@@ -118,6 +118,9 @@ When the change is complete, print [DONE] on its own line.`;
       );
     }
 
+    // Commit so rebaseStagingOnFrontier can pick this up.
+    await commitWorktreeChanges(worktreePath, `frontier: ${subtask.id} ${subtask.desc.slice(0, 60)}`);
+
     const envelope = extractLastJsonObject(result.fullStdout);
     const costUsd =
       envelope && typeof envelope === "object" && typeof (envelope as Record<string, unknown>).total_cost_usd === "number"
@@ -147,6 +150,19 @@ When the change is complete, print [DONE] on its own line.`;
   async close(): Promise<void> {
     // No persistent resources — each plan/execute spawns a fresh subprocess.
   }
+}
+
+/**
+ * Commit any uncommitted changes in `worktreePath` so that
+ * `rebaseStagingOnFrontier` can pick them up. No-op on clean tree.
+ *
+ * Exported for testing — production callers use it through `execute()`.
+ */
+export async function commitWorktreeChanges(worktreePath: string, message: string): Promise<void> {
+  await gitRun(["add", "-A"], { cwd: worktreePath });
+  const status = await gitRun(["diff", "--cached", "--name-only"], { cwd: worktreePath });
+  if (status.stdout.trim().length === 0) return; // nothing to commit
+  await gitRun(["commit", "-m", message], { cwd: worktreePath });
 }
 
 function tail(s: string, n: number): string {
