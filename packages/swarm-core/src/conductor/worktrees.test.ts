@@ -44,3 +44,15 @@ test("addWorker creates worktree with README; removeWorker cleans it up", async 
   expect(set.workers["w1"]).toBeUndefined();
   await removeWorktreeSet(set, repo, mutex);
 });
+
+test("removeWorktreeSet with removeStaging:false leaves staging branch + worktree alive", async () => {
+  const mutex = new GitApplyMutex();
+  const set = await createWorktreeSet({ repoRoot: repo, swarmHome: home, sessionId: "01HKEEP", mutex });
+  await removeWorktreeSet(set, repo, mutex, { removeStaging: false });
+  expect(existsSync(set.staging)).toBe(true);
+  const r = await gitRun(["rev-parse", "--verify", set.stagingBranch], { cwd: repo });
+  expect(r.exitCode).toBe(0);
+  expect(existsSync(set.frontier)).toBe(false);
+  // Cleanup
+  await removeWorktreeSet(set, repo, mutex);
+}, 30_000);

@@ -242,7 +242,7 @@ export class Conductor {
       if (inflight.size > 0) await Promise.allSettled([...inflight]);
       while (events.length > 0) yield events.shift()!;
       try { await this.frontier.close(); } catch {}
-      if (set) await removeWorktreeSet(set, this.repoRoot, mutex).catch(() => {});
+      if (set) await removeWorktreeSet(set, this.repoRoot, mutex, { removeStaging: false }).catch(() => {});
     }
 
     yield { type: "session_done", sessionId, totalCostUsd: totalCost };

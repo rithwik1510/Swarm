@@ -63,13 +63,25 @@ export async function removeWorker(set: WorktreeSet, repoRoot: string, workerId:
   delete set.workers[workerId];
 }
 
-export async function removeWorktreeSet(set: WorktreeSet, repoRoot: string, mutex: GitApplyMutex): Promise<void> {
+export interface RemoveOpts {
+  /** Whether to also remove the staging worktree + branch. Default: true. */
+  removeStaging?: boolean;
+}
+
+export async function removeWorktreeSet(set: WorktreeSet, repoRoot: string, mutex: GitApplyMutex, opts: RemoveOpts = {}): Promise<void> {
+  const removeStaging = opts.removeStaging !== false;
   for (const id of Object.keys(set.workers)) await removeWorker(set, repoRoot, id, mutex);
   await mutex.run(async () => {
-    await gitRun(["worktree", "remove", "--force", set.staging], { cwd: repoRoot }).catch(() => {});
+    if (removeStaging) {
+      await gitRun(["worktree", "remove", "--force", set.staging], { cwd: repoRoot }).catch(() => {});
+    }
     await gitRun(["worktree", "remove", "--force", set.frontier], { cwd: repoRoot }).catch(() => {});
-    await gitRun(["branch", "-D", set.stagingBranch], { cwd: repoRoot }).catch(() => {});
+    if (removeStaging) {
+      await gitRun(["branch", "-D", set.stagingBranch], { cwd: repoRoot }).catch(() => {});
+    }
     await gitRun(["branch", "-D", set.frontierBranch], { cwd: repoRoot }).catch(() => {});
   });
-  try { rmSync(set.root, { recursive: true, force: true }); } catch {}
+  if (removeStaging) {
+    try { rmSync(set.root, { recursive: true, force: true }); } catch {}
+  }
 }
