@@ -68,6 +68,7 @@ export class OpenCodeGoBackend implements WorkerBackend {
 
         if (onEvent) onEvent({ type: "model_locked", model: resp.model ?? model });
         const content = resp.choices?.[0]?.message?.content ?? "";
+        if (onEvent && content.length > 0) onEvent({ type: "progress", chunk: tail(content, 2000) });
         const written = applyWorkerOutput(content, task.worktreePath);
 
         const diff = await gitRun(["diff", "--no-color", "HEAD"], { cwd: task.worktreePath });

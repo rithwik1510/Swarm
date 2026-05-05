@@ -67,6 +67,7 @@ export class OllamaBackend implements WorkerBackend {
     }
 
     const content = resp.choices?.[0]?.message?.content ?? "";
+    if (onEvent && content.length > 0) onEvent({ type: "progress", chunk: tail(content, 2000) });
     const written = applyWorkerOutput(content, task.worktreePath);
 
     const diff = await gitRun(["diff", "--no-color", "HEAD"], { cwd: task.worktreePath });

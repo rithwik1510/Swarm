@@ -89,7 +89,10 @@ When the change is complete, print [DONE] on its own line.`;
       cmd: this.opts.bin,
       args: ["exec", "--dangerously-bypass-approvals-and-sandbox", ...this.modelArgs(), prompt],
       cwd: worktreePath,
-      timeoutMs: this.opts.executorTimeoutMs
+      timeoutMs: this.opts.executorTimeoutMs,
+      onData: (clean) => {
+        if (onEvent && clean.length > 0) onEvent({ type: "progress", chunk: clean });
+      }
     });
 
     if (result.exitCode !== 0) {
