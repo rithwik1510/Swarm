@@ -80,7 +80,9 @@ const ctx: BridgeContext = {
   projectName: "embed-smoke",
   projectPath: repo,
   frontierCli: "claude",
-  workerIdToRowId: new Map()
+  workerIdToRowId: new Map(),
+  workerStdouts: new Map(),
+  frontierTranscript: { value: "" }
 };
 
 let count = 0;
