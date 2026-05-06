@@ -73,6 +73,13 @@ export function createConductorRunner(cfg: ConductorRunnerConfig): ConductorRunn
           session.appendFrontierMsg(u.chunk);
         }
         session.applyUpdate(tagged);
+
+        // Honest-best-effort estimate (per CEO plan D8 + design doc § Frontier
+        // Cost Telemetry): every $1 of OSS worker spend replaces ~$4 of frontier
+        // spend on the same tokens. Precise per-model mapping is v0.1.
+        if (u.type === "worker_done") {
+          session.setCostSavedVsAllFrontier(session.costWorkersUsd() * 4);
+        }
       }
     })();
   }
