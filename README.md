@@ -1,3 +1,63 @@
+# Swarm — visible hybrid coding-agent TUI
+
+> Your $20 frontier subscription drives the hard work, $10/mo of OpenCode Go OSS models handle the rest, all in a visible swarm. Same code quality. A fraction of the cost.
+
+Swarm is an OpenCode TUI plugin that lets a frontier coding CLI (Claude Code or Codex) plan a task, hand the easy parts to cheap OSS models, and stitch the result together — all in front of you.
+
+## Install
+
+Prereqs:
+- Bun 1.3+
+- A frontier CLI on your PATH: [Claude Code](https://claude.ai/code) or [Codex](https://github.com/openai/codex)
+- A worker backend: either an OpenCode Go API key (`OPENCODE_GO_API_KEY` env var) OR a local Ollama with `qwen3-coder:7b` pulled
+
+```bash
+git clone <repo>
+cd opencode-Mutli-Model
+bun install
+bun run packages/swarm-plugin/build
+```
+
+## Use
+
+In OpenCode:
+
+| Command | Effect |
+|---|---|
+| `/swarm` | Open the project picker (past sessions + start new) |
+| `/swarm-cleanup` | Remove orphaned worktrees from crashed sessions |
+
+In the picker: Up/Down to navigate, Enter to select. "+ New session" prompts for a task. Past sessions open in read-only replay. Session ends → merge-review dialog → approve/reject.
+
+## Config
+
+`~/.swarm/config.json` (auto-created with defaults on first run):
+
+```json
+{
+  "frontier": { "cli": "auto", "claudeModel": "sonnet", "codexModel": "" },
+  "workers": { "defaultBackend": "auto", "modelPriority": ["minimax-m2.7-free", "kimi-k2.5", "glm-5"], "openCodeGoBaseUrl": "https://opencode.ai/zen/v1" }
+}
+```
+
+- `frontier.cli`: `"auto"` prefers claude if installed; or `"claude"` / `"codex"`
+- `workers.defaultBackend`: `"auto"` uses opencode_go if `OPENCODE_GO_API_KEY` is set, else ollama
+
+## Cost
+
+```
+without swarm:  $20 Claude Pro hits rate limit → upgrade to $200+/mo
+with swarm:     $20 frontier sub + $10 OpenCode Go = ~$30/mo total
+```
+
+## Status
+
+v0 phase 3 complete. Run `cd packages/swarm-core && bun test` (70 tests). Live smoke: `bun run examples/live-smoke/main.ts`.
+
+---
+
+*Below: upstream opencode fork README*
+
 <p align="center">
   <a href="https://opencode.ai">
     <picture>
