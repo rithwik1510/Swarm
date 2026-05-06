@@ -54,6 +54,41 @@ with swarm:     $20 frontier sub + $10 OpenCode Go = ~$30/mo total
 
 v0 phase 3 complete. Run `cd packages/swarm-core && bun test` (70 tests). Live smoke: `bun run examples/live-smoke/main.ts`.
 
+## Phase 4 dev loop
+
+To see the visible swarm running inside OpenCode against your real `claude` CLI:
+
+```powershell
+# 1. Clone + install (once per machine)
+git clone <repo-url> opencode-Mutli-Model
+cd opencode-Mutli-Model
+bun install
+
+# 2. Verify the engine is healthy
+cd packages/swarm-core
+bun test                                    # expect 70+ pass
+bun run examples/live-smoke/main.ts         # expect "live smoke OK."
+
+# 3. Run OpenCode with our plugin loaded
+cd ../..
+bun dev                                     # boots OpenCode in current dir
+
+# 4. In the TUI, type /swarm and walk the flow:
+#    - picker shows preflight banner
+#    - "+ New session" opens the task-entry dialog
+#    - typing a task starts a real claude session, frontier transcript streams
+#    - on session_done, merge-review opens
+#    - approve to land the diff on main
+```
+
+The plugin is loaded from the workspace via `opencode.jsonc` at the fork root.
+The path is a `file://` URL pointing at `packages/swarm-plugin/src/index.tsx`.
+Edits to plugin source are picked up on the next `bun dev` restart.
+
+For the cold-start verification flow against a clean test repo, see
+`docs/superpowers/plans/2026-05-07-swarm-v0-phase4-opencode-plugin-integration.md`
+Task 5.
+
 ---
 
 *Below: upstream opencode fork README*
