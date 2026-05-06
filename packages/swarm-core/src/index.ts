@@ -44,3 +44,9 @@ export type { SwarmConfig } from "./adapters/config.ts";
 
 export { resolveAdapters, ResolveError } from "./adapters/resolve.ts";
 export type { ResolveEnv, ResolvedAdapters } from "./adapters/resolve.ts";
+
+export { preflightCheck } from "./adapters/preflight.ts";
+export type { PreflightResult, PreflightOk, PreflightFail } from "./adapters/preflight.ts";
+
+export { pruneOrphanWorktrees } from "./adapters/cleanup.ts";
+export type { CleanupResult } from "./adapters/cleanup.ts";

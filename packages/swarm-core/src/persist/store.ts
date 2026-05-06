@@ -72,6 +72,7 @@ export interface SwarmStore {
     patchApplied: boolean
   ): Promise<void>;
   lockWorkerModel(id: string, modelUsed: string): Promise<void>;
+  getSession(id: string): Promise<Session | null>;
   recentSessions(limit: number): Promise<Session[]>;
   close(): void;
 }
@@ -119,6 +120,10 @@ export function openStore(opts: OpenStoreOptions): SwarmStore {
         .set({ modelUsed })
         .where(eq(workers.id, id))
         .run();
+    },
+    async getSession(id) {
+      const row = db.select().from(sessions).where(eq(sessions.id, id)).get();
+      return row ?? null;
     },
     async recentSessions(limit) {
       return db.select().from(sessions).orderBy(desc(sessions.startedAt)).limit(limit).all();
