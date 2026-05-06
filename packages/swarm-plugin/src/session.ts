@@ -17,6 +17,8 @@ export interface SwarmSession {
   finished: Accessor<boolean>;
   setCostSavedVsAllFrontier: (n: number) => void;
   applyUpdate: (u: Update) => void;
+  appendFrontierMsg: (chunk: string) => void;
+  appendWorkerProgress: (workerId: string, chunk: string) => void;
 }
 
 export function createSwarmSession(): SwarmSession {
@@ -89,10 +91,25 @@ export function createSwarmSession(): SwarmSession {
     }
   }
 
+  function appendFrontierMsg(chunk: string): void {
+    setFrontierTranscript((t) => [...t, chunk]);
+  }
+
+  function appendWorkerProgress(workerId: string, chunk: string): void {
+    setWorkers((w) =>
+      w.map((tile) =>
+        tile.id === workerId
+          ? { ...tile, stdoutTail: [...tile.stdoutTail, chunk].slice(-6) }
+          : tile
+      )
+    );
+  }
+
   return {
     userTask, frontierTranscript, workers,
     costFrontierUsd, costWorkersUsd, costSavedVsAllFrontier,
     frontierLabel, workerBackendName, finished,
-    setCostSavedVsAllFrontier, applyUpdate
+    setCostSavedVsAllFrontier, applyUpdate,
+    appendFrontierMsg, appendWorkerProgress
   };
 }

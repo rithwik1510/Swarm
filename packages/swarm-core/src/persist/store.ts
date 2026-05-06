@@ -1,7 +1,7 @@
 import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { Database } from "bun:sqlite";
-import { eq, desc } from "drizzle-orm";
-import { sessions, turns, workers, type NewSession, type NewTurn, type NewWorker, type Session } from "./schema.ts";
+import { eq, desc, inArray } from "drizzle-orm";
+import { sessions, turns, workers, type NewSession, type NewTurn, type NewWorker, type Session, type Turn, type Worker } from "./schema.ts";
 
 export interface OpenStoreOptions {
   /** Path to the SQLite file. Use ":memory:" for tests. */
@@ -73,6 +73,8 @@ export interface SwarmStore {
   ): Promise<void>;
   lockWorkerModel(id: string, modelUsed: string): Promise<void>;
   getSession(id: string): Promise<Session | null>;
+  getTurns(sessionId: string): Promise<Turn[]>;
+  getWorkers(sessionId: string): Promise<Worker[]>;
   recentSessions(limit: number): Promise<Session[]>;
   close(): void;
 }
@@ -124,6 +126,15 @@ export function openStore(opts: OpenStoreOptions): SwarmStore {
     async getSession(id) {
       const row = db.select().from(sessions).where(eq(sessions.id, id)).get();
       return row ?? null;
+    },
+    async getTurns(sessionId) {
+      return db.select().from(turns).where(eq(turns.sessionId, sessionId)).all();
+    },
+    async getWorkers(sessionId) {
+      const ts = await this.getTurns(sessionId);
+      if (ts.length === 0) return [];
+      const turnIds = ts.map((t) => t.id);
+      return db.select().from(workers).where(inArray(workers.turnId, turnIds)).all();
     },
     async recentSessions(limit) {
       return db.select().from(sessions).orderBy(desc(sessions.startedAt)).limit(limit).all();

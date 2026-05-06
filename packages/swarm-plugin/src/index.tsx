@@ -2,67 +2,51 @@ import { createSignal, createEffect } from "solid-js";
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import {
   openStore,
-  type FrontierCLI, type WorkerBackend, type Subtask, type Patch, type FrontierEvent,
-  type WorkerTask, type WorkerResult, type SwarmStore
+  loadConfig, preflightCheck, pruneOrphanWorktrees,
+  type SwarmStore, type SwarmConfig, type PreflightResult, type ResolvedAdapters
 } from "@swarm/core";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { execSync } from "node:child_process";
 import { SwarmPane } from "./swarm-pane.tsx";
 import { ProjectPicker } from "./project-picker.tsx";
 import { MergeReview } from "./merge-review.tsx";
+import { TaskInput } from "./task-input.tsx";
+import { Replay } from "./replay.tsx";
+import { PreflightBanner } from "./preflight-banner.tsx";
 import { createConductorRunner, type ConductorRunner } from "./conductor-runner.ts";
 
 const id = "swarm:opencode-plugin";
 
 const tui: TuiPlugin = async (api) => {
-  const stubFrontier: FrontierCLI = {
-    plan: async (_userTask: string, _ctx: unknown): Promise<Subtask[]> => [
-      { id: "t1", desc: "rename in api.ts", complexity: "easy", fileSet: ["src/api.ts"], dependsOn: [] }
-    ],
-    execute: async (s: Subtask, wp: string, _ctx?: string, onEvent?: (e: { type: "model_locked"; cli: string; model: string }) => void): Promise<Patch> => {
-      if (onEvent) onEvent({ type: "model_locked", cli: "claude", model: "sonnet" });
-      const p = join(wp, "result.patch");
-      writeFileSync(p, "");
-      return { patchPath: p, filesChanged: [], costUsd: 0 };
-    },
-    stream: async function* (_execId: string): AsyncIterable<FrontierEvent> { yield { type: "turn_end" }; },
-    close: async () => {}
-  };
-
-  const stubWorker: WorkerBackend = {
-    name: "stub",
-    async run(task: WorkerTask, _signal: AbortSignal, onEvent?: (e: { type: "model_locked"; model: string }) => void): Promise<WorkerResult> {
-      if (onEvent) onEvent({ type: "model_locked", model: "kimi-k2.5" });
-      const file = join(task.worktreePath, `${task.subtaskId}.txt`);
-      writeFileSync(file, `worked\n`);
-      execSync("git add .", { cwd: task.worktreePath });
-      const diff = execSync("git diff --cached --no-color", { cwd: task.worktreePath }).toString();
-      const p = join(task.worktreePath, "result.patch");
-      writeFileSync(p, diff);
-      return {
-        workerId: task.id, status: "done", filesChanged: [`${task.subtaskId}.txt`],
-        patchPath: p, stdoutTail: "ok", exitCode: 0, modelUsed: "kimi-k2.5", costUsd: 0.001, durationMs: 5
-      };
-    }
-  };
-
   const repoRoot = api.state.path.directory;
   const swarmHome = `${api.state.path.state}/swarm`;
   const storePath = `${swarmHome}/sessions.db`;
   const sharedStore: SwarmStore = openStore({ path: storePath });
 
+  const cfg: SwarmConfig = await loadConfig(swarmHome);
+  const [preflight, setPreflight] = createSignal<PreflightResult | null>(null);
   const [activeRunner, setActiveRunner] = createSignal<ConductorRunner | null>(null);
+  const [replaySessionId, setReplaySessionId] = createSignal<string>("");
 
-  function newRunner(): ConductorRunner {
+  // Run preflight at startup (and when revisiting picker).
+  async function refreshPreflight(): Promise<void> {
+    setPreflight(await preflightCheck(cfg));
+  }
+  await refreshPreflight();
+
+  function newRunner(task: string): ConductorRunner | null {
+    const p = preflight();
+    if (!p || !p.ok) {
+      api.ui.toast({ variant: "error", message: p ? (p as { ok: false; reason: string }).reason : "preflight not ready" });
+      return null;
+    }
+    const resolved = (p as { ok: true; resolved: ResolvedAdapters }).resolved;
     return createConductorRunner({
-      frontier: stubFrontier,
-      workerBackend: stubWorker,
+      frontier: resolved.frontier,
+      workerBackend: resolved.workerBackend,
       repoRoot,
       swarmHome,
       storePath,
       projectName: api.state.vcs?.branch ?? "unknown",
-      frontierCli: "claude"
+      frontierCli: resolved.frontierCli
     });
   }
 
@@ -70,20 +54,44 @@ const tui: TuiPlugin = async (api) => {
     {
       name: "swarm-picker",
       render() {
+        // Refresh preflight whenever picker mounts.
+        void refreshPreflight();
         return (
-          <ProjectPicker
-            store={() => sharedStore}
+          <box flexDirection="column" width="100%" height="100%">
+            <PreflightBanner preflight={preflight} theme={() => api.theme.current} />
+            <ProjectPicker
+              store={() => sharedStore}
+              theme={() => api.theme.current}
+              onSelect={(entry) => {
+                if (entry.id === "") {
+                  api.route.navigate("swarm-task-input");
+                } else {
+                  setReplaySessionId(entry.id);
+                  api.route.navigate("swarm-replay");
+                }
+              }}
+            />
+          </box>
+        );
+      }
+    },
+    {
+      name: "swarm-task-input",
+      render() {
+        return (
+          <TaskInput
             theme={() => api.theme.current}
-            onSelect={(entry) => {
-              if (entry.id === "") {
-                const runner = newRunner();
-                setActiveRunner(runner);
-                runner.start("Run a Swarm task in this project");
-                api.route.navigate("swarm-session");
-              } else {
-                api.ui.toast({ variant: "info", message: `Replay not implemented in v0.` });
+            onSubmit={(task) => {
+              const runner = newRunner(task);
+              if (!runner) {
+                api.route.navigate("swarm-picker");
+                return;
               }
+              setActiveRunner(runner);
+              runner.start(task);
+              api.route.navigate("swarm-session");
             }}
+            onCancel={() => api.route.navigate("swarm-picker")}
           />
         );
       }
@@ -92,13 +100,8 @@ const tui: TuiPlugin = async (api) => {
       name: "swarm-session",
       render() {
         const runner = activeRunner();
-        if (!runner) {
-          api.route.navigate("swarm-picker");
-          return null;
-        }
-        createEffect(() => {
-          if (runner.finished()) api.route.navigate("swarm-merge-review");
-        });
+        if (!runner) { api.route.navigate("swarm-picker"); return null; }
+        createEffect(() => { if (runner.finished()) api.route.navigate("swarm-merge-review"); });
         return (
           <SwarmPane
             userTask={runner.userTask}
@@ -118,10 +121,7 @@ const tui: TuiPlugin = async (api) => {
       name: "swarm-merge-review",
       render() {
         const runner = activeRunner();
-        if (!runner) {
-          api.route.navigate("swarm-picker");
-          return null;
-        }
+        if (!runner) { api.route.navigate("swarm-picker"); return null; }
         return (
           <MergeReview
             repoRoot={() => repoRoot}
@@ -139,6 +139,19 @@ const tui: TuiPlugin = async (api) => {
           />
         );
       }
+    },
+    {
+      name: "swarm-replay",
+      render() {
+        return (
+          <Replay
+            store={() => sharedStore}
+            sessionId={replaySessionId}
+            theme={() => api.theme.current}
+            onBack={() => api.route.navigate("swarm-picker")}
+          />
+        );
+      }
     }
   ]);
 
@@ -149,6 +162,19 @@ const tui: TuiPlugin = async (api) => {
       slash: { name: "swarm" },
       category: "Swarm",
       onSelect() { api.route.navigate("swarm-picker"); }
+    },
+    {
+      title: "Swarm: cleanup orphaned worktrees",
+      value: "swarm.cleanup",
+      slash: { name: "swarm-cleanup" },
+      category: "Swarm",
+      async onSelect() {
+        const r = await pruneOrphanWorktrees(swarmHome, sharedStore);
+        api.ui.toast({
+          variant: "success",
+          message: `swarm cleanup: removed ${r.removed.length}, preserved ${r.preserved.length}`
+        });
+      }
     }
   ]);
 

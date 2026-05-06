@@ -39,7 +39,9 @@ export function createConductorRunner(cfg: ConductorRunnerConfig): ConductorRunn
     projectName: cfg.projectName,
     projectPath: cfg.repoRoot,
     frontierCli: cfg.frontierCli,
-    workerIdToRowId: new Map()
+    workerIdToRowId: new Map(),
+    workerStdouts: new Map(),
+    frontierTranscript: { value: "" }
   };
   const stagingBranch = `swarm/${sessionId}/staging`;
 
@@ -64,6 +66,11 @@ export function createConductorRunner(cfg: ConductorRunnerConfig): ConductorRunn
           await applyUpdateToStore(store, tagged, ctx);
         } catch {
           // Persistence is best-effort in v0; UI still drives off the events.
+        }
+        if (u.type === "worker_progress") {
+          session.appendWorkerProgress(u.workerId, u.chunk);
+        } else if (u.type === "frontier_msg") {
+          session.appendFrontierMsg(u.chunk);
         }
         session.applyUpdate(tagged);
       }
