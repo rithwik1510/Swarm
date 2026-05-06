@@ -8,7 +8,6 @@ import {
 import { SwarmPane } from "./swarm-pane.tsx";
 import { ProjectPicker } from "./project-picker.tsx";
 import { MergeReview } from "./merge-review.tsx";
-import { TaskInput } from "./task-input.tsx";
 import { Replay } from "./replay.tsx";
 import { PreflightBanner } from "./preflight-banner.tsx";
 import { createConductorRunner, type ConductorRunner } from "./conductor-runner.ts";
@@ -50,6 +49,32 @@ const tui: TuiPlugin = async (api) => {
     });
   }
 
+  // Open a modal task-entry prompt. On Enter → start a session; on Esc → close
+  // and stay on the picker. Uses OpenCode's native DialogPrompt — same surface
+  // as packages/opencode/src/cli/cmd/tui/feature-plugins/system/plugins.tsx Install.
+  function openTaskInput(): void {
+    api.ui.dialog.replace(() =>
+      api.ui.DialogPrompt({
+        title: "Swarm — what should the swarm work on?",
+        placeholder: "e.g. rename getUserData to fetchUser everywhere and update README",
+        onConfirm: (raw) => {
+          const task = raw.trim();
+          if (task.length === 0) {
+            api.ui.toast({ variant: "error", message: "Task cannot be empty" });
+            return;
+          }
+          api.ui.dialog.clear();
+          const runner = newRunner(task);
+          if (!runner) return; // newRunner already toasts the preflight reason
+          setActiveRunner(runner);
+          runner.start(task);
+          api.route.navigate("swarm-session");
+        },
+        onCancel: () => api.ui.dialog.clear()
+      })
+    );
+  }
+
   api.route.register([
     {
       name: "swarm-picker",
@@ -64,7 +89,7 @@ const tui: TuiPlugin = async (api) => {
               theme={() => api.theme.current}
               onSelect={(entry) => {
                 if (entry.id === "") {
-                  api.route.navigate("swarm-task-input");
+                  openTaskInput();
                 } else {
                   setReplaySessionId(entry.id);
                   api.route.navigate("swarm-replay");
@@ -72,27 +97,6 @@ const tui: TuiPlugin = async (api) => {
               }}
             />
           </box>
-        );
-      }
-    },
-    {
-      name: "swarm-task-input",
-      render() {
-        return (
-          <TaskInput
-            theme={() => api.theme.current}
-            onSubmit={(task) => {
-              const runner = newRunner(task);
-              if (!runner) {
-                api.route.navigate("swarm-picker");
-                return;
-              }
-              setActiveRunner(runner);
-              runner.start(task);
-              api.route.navigate("swarm-session");
-            }}
-            onCancel={() => api.route.navigate("swarm-picker")}
-          />
         );
       }
     },
