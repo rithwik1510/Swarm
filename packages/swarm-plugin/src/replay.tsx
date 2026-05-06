@@ -1,4 +1,5 @@
-import { createSignal, createEffect, For, Show, type Accessor, type Component } from "solid-js";
+import { createSignal, createEffect, For, Show, type Accessor } from "solid-js";
+import { useKeyboard } from "@opentui/solid";
 import type { TuiThemeCurrent } from "@opencode-ai/plugin/tui";
 import type { SwarmStore, Session, WorkerRow } from "@swarm/core";
 
@@ -29,10 +30,13 @@ export function Replay(props: ReplayProps) {
     setWorkerRows(await s.getWorkers(sid));
   });
 
-  function handleKey(name: string): void {
-    if (name === "esc" || name === "q") props.onBack();
-  }
-  (globalThis as unknown as Record<string, unknown>).__swarmReplayKey = handleKey;
+  useKeyboard((evt) => {
+    if (evt.name === "escape" || (evt.name === "q" && !evt.ctrl && !evt.meta)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      props.onBack();
+    }
+  });
 
   return (
     <box flexDirection="column" width="100%" height="100%">
