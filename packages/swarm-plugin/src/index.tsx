@@ -10,6 +10,7 @@ import { ProjectPicker } from "./project-picker.tsx";
 import { MergeReview } from "./merge-review.tsx";
 import { Replay } from "./replay.tsx";
 import { PreflightBanner } from "./preflight-banner.tsx";
+import { SwarmWordmark } from "./swarm-wordmark.tsx";
 import { createConductorRunner, type ConductorRunner } from "./conductor-runner.ts";
 
 const id = "swarm:opencode-plugin";
@@ -74,6 +75,19 @@ const tui: TuiPlugin = async (api) => {
       })
     );
   }
+
+  // Replace opencode's home_logo with the SWARM wordmark. The slot is defined
+  // by opencode at packages/opencode/src/cli/cmd/tui/routes/home.tsx:65 as
+  // <TuiPluginRuntime.Slot name="home_logo" mode="replace">. order: 100 keeps
+  // us in the same priority band as feature-plugins/home/tips.tsx.
+  api.slots.register({
+    order: 100,
+    slots: {
+      home_logo() {
+        return <SwarmWordmark theme={() => api.theme.current} />;
+      }
+    }
+  });
 
   api.route.register([
     {
