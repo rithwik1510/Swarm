@@ -1,4 +1,5 @@
 import { For, Show, createSignal, createResource, type Accessor } from "solid-js";
+import { useKeyboard } from "@opentui/solid";
 import type { TuiThemeCurrent } from "@opencode-ai/plugin/tui";
 import { stagingDiff, mergeStagingIntoBranch, GitApplyMutex } from "@swarm/core";
 
@@ -46,6 +47,19 @@ export function MergeReview(props: MergeReviewProps) {
   function reject() {
     props.onResolved("rejected");
   }
+
+  useKeyboard((evt) => {
+    if (busy()) return;
+    if (evt.name === "a") {
+      evt.preventDefault();
+      evt.stopPropagation();
+      void approve();
+    } else if (evt.name === "r") {
+      evt.preventDefault();
+      evt.stopPropagation();
+      reject();
+    }
+  });
 
   function lineFg(line: string): string {
     const t = props.theme();

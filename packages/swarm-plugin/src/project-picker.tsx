@@ -1,4 +1,5 @@
 import { For, Show, createSignal, createMemo, type Accessor } from "solid-js";
+import { useKeyboard } from "@opentui/solid";
 import type { TuiThemeCurrent } from "@opencode-ai/plugin/tui";
 import type { Session, SwarmStore } from "@swarm/core";
 
@@ -48,16 +49,22 @@ export function ProjectPicker(props: ProjectPickerProps) {
     });
   });
 
-  function handleKey(name: string): void {
-    if (name === "down") setCursor((c) => Math.min(entries().length - 1, c + 1));
-    else if (name === "up") setCursor((c) => Math.max(0, c - 1));
-    else if (name === "enter") {
+  useKeyboard((evt) => {
+    if (evt.name === "down" || (evt.name === "j" && !evt.ctrl && !evt.meta)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      setCursor((c) => Math.min(entries().length - 1, c + 1));
+    } else if (evt.name === "up" || (evt.name === "k" && !evt.ctrl && !evt.meta)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      setCursor((c) => Math.max(0, c - 1));
+    } else if (evt.name === "return" || evt.name === "enter") {
+      evt.preventDefault();
+      evt.stopPropagation();
       const e = entries()[cursor()];
       if (e) props.onSelect(e);
     }
-  }
-
-  (globalThis as unknown as Record<string, unknown>).__swarmPickerKey = handleKey;
+  });
 
   return (
     <box flexDirection="column" width="100%" height="100%">
