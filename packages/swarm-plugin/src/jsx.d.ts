@@ -15,7 +15,7 @@ declare module "solid-js" {
       box: AnyProps;
       text: AnyProps;
       group: AnyProps;
-      "ascii-font": AnyProps;
+      ascii_font: AnyProps;
     }
   }
 }
