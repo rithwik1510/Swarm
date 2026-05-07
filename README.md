@@ -2,7 +2,7 @@
 
 > Your $20 frontier subscription drives the hard work, $10/mo of OpenCode Go OSS models handle the rest, all in a visible swarm. Same code quality. A fraction of the cost.
 
-Swarm is an OpenCode TUI plugin that lets a frontier coding CLI (Claude Code or Codex) plan a task, hand the easy parts to cheap OSS models, and stitch the result together — all in front of you.
+Swarm is a forked, rebranded TUI (built on `sst/opencode`, MIT) that lets a frontier coding CLI (Claude Code or Codex) plan a task, hand the easy parts to cheap OSS models, and stitch the result together — all in front of you. It is its own product, with its own binary (`swarm`), its own state directories (`~/.config/swarm/`), and its own brand. Vanilla `opencode` installs are unaffected.
 
 ## Install
 
@@ -52,11 +52,13 @@ with swarm:     $20 frontier sub + $10 OpenCode Go = ~$30/mo total
 
 ## Status
 
-v0 phase 3 complete. Run `cd packages/swarm-core && bun test` (70 tests). Live smoke: `bun run examples/live-smoke/main.ts`.
+v0 phase 5 complete. Swarm boots as its own binary with isolated state directories (`~/.config/swarm/`, not `~/.config/opencode/`). The `@swarm/opencode-plugin` is auto-loaded via internal registration — no config-file dance.
 
-## Phase 4 dev loop
+Run `cd packages/swarm-core && bun test` (70 tests). Live smoke: `bun run examples/live-smoke/main.ts`.
 
-To see the visible swarm running inside OpenCode against your real `claude` CLI:
+## Dev loop
+
+To run Swarm in development:
 
 ```powershell
 # 1. Clone + install (once per machine)
@@ -69,9 +71,11 @@ cd packages/swarm-core
 bun test                                    # expect 70+ pass
 bun run examples/live-smoke/main.ts         # expect "live smoke OK."
 
-# 3. Run OpenCode with our plugin loaded
+# 3. Run Swarm
 cd ../..
-bun dev                                     # boots OpenCode in current dir
+bun dev                                     # boots Swarm in current dir
+                                            # splash reads SWARM (not opencode)
+                                            # state lives in ~/.config/swarm/
 
 # 4. In the TUI, type /swarm and walk the flow:
 #    - picker shows preflight banner
@@ -81,13 +85,13 @@ bun dev                                     # boots OpenCode in current dir
 #    - approve to land the diff on main
 ```
 
-The plugin is loaded from the workspace via `opencode.jsonc` at the fork root.
-The path is a `file://` URL pointing at `packages/swarm-plugin/src/index.tsx`.
-Edits to plugin source are picked up on the next `bun dev` restart.
+The plugin is loaded via `INTERNAL_TUI_PLUGINS` in `packages/opencode/src/cli/cmd/tui/plugin/internal.ts`. Edits to plugin source are picked up on the next `bun dev` restart.
 
-For the cold-start verification flow against a clean test repo, see
-`docs/superpowers/plans/2026-05-07-swarm-v0-phase4-opencode-plugin-integration.md`
-Task 5.
+Note: Swarm has its own auth state separate from any vanilla `opencode` install you may already have. On first boot, you'll re-authenticate inside swarm (which is correct — separate product, separate auth). Your existing `~/.config/opencode/` is untouched.
+
+## Provenance
+
+Swarm is a fork of [`sst/opencode`](https://github.com/sst/opencode) (MIT) at SHA `773078e81` (v1.14.39). It inherits the OpenCode plumbing (TUI scaffolding, OpenCode Go HTTP client, Effect/Drizzle/opentui/SolidJS infrastructure) and adds the swarm orchestration layer (Conductor, Router, Worker pool, Frontier subprocess wrappers, swarm pane, 3-worktree management) per `swarm-vision.md` and `posan-unknown-design-20260505-143419.md` in this repo. The fork is rebranded as a separate product per the design vision: different binary (`swarm`), different state directories (`~/.config/swarm/`), different identity. Vanilla OpenCode installs are unaffected.
 
 ---
 
