@@ -6,7 +6,11 @@ import { Context, Effect, Layer } from "effect"
 import { Flock } from "./util/flock"
 import { Flag } from "./flag/flag"
 
-const app = "opencode"
+// v0 Phase 5 rebrand: this constant drives every XDG path. Changing to "swarm"
+// shifts ALL state to ~/.config/swarm/, ~/.local/share/swarm/, etc. The user's
+// vanilla `opencode` install (if any) at ~/.config/opencode/ is left untouched.
+// Per swarm-vision.md § Identity + ceo-plans/2026-05-05-swarm-v0.md.
+const app = "swarm"
 const data = path.join(xdgData!, app)
 const cache = path.join(xdgCache!, app)
 const config = path.join(xdgConfig!, app)
