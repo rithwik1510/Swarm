@@ -321,6 +321,7 @@
       "version": "1.14.39",
       "bin": {
         "opencode": "./bin/opencode",
+        "swarm": "./bin/opencode",
       },
       "dependencies": {
         "@actions/core": "1.11.1",
