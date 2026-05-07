@@ -1,4 +1,5 @@
 import { createSignal, createEffect } from "solid-js";
+import { mkdirSync } from "node:fs";
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import {
   openStore,
@@ -18,6 +19,10 @@ const id = "swarm:opencode-plugin";
 const tui: TuiPlugin = async (api) => {
   const repoRoot = api.state.path.directory;
   const swarmHome = `${api.state.path.state}/swarm`;
+  // bun:sqlite's `new Database(path)` cannot create parent dirs. Ensure the
+  // nested swarm-state subdir exists before openStore touches it. Also serves
+  // as the swarmHome for the conductor's worktrees + the config writer.
+  mkdirSync(swarmHome, { recursive: true });
   const storePath = `${swarmHome}/sessions.db`;
   const sharedStore: SwarmStore = openStore({ path: storePath });
 
