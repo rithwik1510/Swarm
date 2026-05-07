@@ -50,3 +50,10 @@ export type { PreflightResult, PreflightOk, PreflightFail } from "./adapters/pre
 
 export { pruneOrphanWorktrees } from "./adapters/cleanup.ts";
 export type { CleanupResult } from "./adapters/cleanup.ts";
+
+export { serveSwarm } from "./server/serve.ts";
+export type { ServeHandle, ServeSwarmOptions } from "./server/serve.ts";
+export { conductorToSSE } from "./server/conductor-stream.ts";
+export type { ConductorToSSEOptions } from "./server/conductor-stream.ts";
+export { encodeChunk, encodeDoneMarker, parseChatRequest } from "./server/openai-compat.ts";
+export type { ChatChunk, ChatChunkChoice, ChatRequest, ChatMessage } from "./server/openai-compat.ts";

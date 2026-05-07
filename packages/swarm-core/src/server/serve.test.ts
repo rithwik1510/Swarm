@@ -1,0 +1,91 @@
+import { test, expect } from "bun:test";
+import { serveSwarm } from "./serve.ts";
+import { newId } from "../ipc/id.ts";
+import type { Update } from "../ipc/types.ts";
+
+async function* fakeUpdates(): AsyncIterable<Update> {
+  yield { type: "session_started", sessionId: "s1", userTask: "test task" };
+  yield { type: "frontier_msg", chunk: "Hello from swarm.\n" };
+  yield { type: "session_done", sessionId: "s1", totalCostUsd: 0.01 };
+}
+
+test("serveSwarm: starts on a free port and stops cleanly", async () => {
+  const handle = serveSwarm({
+    port: 0, // OS picks a free port
+    runConductor: async (_userTask, _signal) => fakeUpdates()
+  });
+  expect(handle.port).toBeGreaterThan(0);
+  handle.stop();
+});
+
+test("serveSwarm: POST /v1/chat/completions returns OpenAI-shaped SSE stream", async () => {
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async (_userTask, _signal) => fakeUpdates()
+  });
+  try {
+    const resp = await fetch(`http://127.0.0.1:${handle.port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "swarm/conductor",
+        stream: true,
+        messages: [{ role: "user", content: "test task" }]
+      })
+    });
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("content-type") ?? "").toContain("text/event-stream");
+    const text = await resp.text();
+    expect(text).toContain("data: ");
+    expect(text).toContain("Hello from swarm");
+    expect(text).toContain("\"finish_reason\":\"stop\"");
+    expect(text.trimEnd()).toEndWith("data: [DONE]");
+  } finally {
+    handle.stop();
+  }
+});
+
+test("serveSwarm: invalid JSON body returns 400", async () => {
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async () => fakeUpdates()
+  });
+  try {
+    const resp = await fetch(`http://127.0.0.1:${handle.port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "not valid json"
+    });
+    expect(resp.status).toBe(400);
+  } finally {
+    handle.stop();
+  }
+});
+
+test("serveSwarm: GET /v1/chat/completions returns 405", async () => {
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async () => fakeUpdates()
+  });
+  try {
+    const resp = await fetch(`http://127.0.0.1:${handle.port}/v1/chat/completions`);
+    expect(resp.status).toBe(405);
+  } finally {
+    handle.stop();
+  }
+});
+
+test("serveSwarm: GET /v1/models lists swarm/conductor", async () => {
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async () => fakeUpdates()
+  });
+  try {
+    const resp = await fetch(`http://127.0.0.1:${handle.port}/v1/models`);
+    expect(resp.status).toBe(200);
+    const body = (await resp.json()) as { data: Array<{ id: string }> };
+    expect(body.data.map((m) => m.id)).toContain("swarm/conductor");
+  } finally {
+    handle.stop();
+  }
+});
