@@ -68,7 +68,7 @@ function show(out: string) {
 
 const cli = yargs(args)
   .parserConfiguration({ "populate--": true })
-  .scriptName("opencode")
+  .scriptName("swarm")
   .wrap(100)
   .help("help", "show help")
   .alias("help", "h")
