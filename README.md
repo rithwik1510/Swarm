@@ -52,9 +52,25 @@ with swarm:     $20 frontier sub + $10 OpenCode Go = ~$30/mo total
 
 ## Status
 
-v0 phase 5 complete. Swarm boots as its own binary with isolated state directories (`~/.config/swarm/`, not `~/.config/opencode/`). The `@swarm/opencode-plugin` is auto-loaded via internal registration — no config-file dance.
+v0 phase 6 complete. Swarm runs through OpenCode's native chat UI — same prompt, same streaming, same theme. Under the hood: a local OpenAI-compatible server at `http://127.0.0.1:7777/v1` hosts the `swarm/conductor` model that OpenCode calls; our server runs the swarm orchestration and streams events back as SSE chunks. Worker activity visible in the sidebar.
 
-Run `cd packages/swarm-core && bun test` (70 tests). Live smoke: `bun run examples/live-smoke/main.ts`.
+Run `cd packages/swarm-core && bun test` (90 tests). Live smoke: `bun run examples/live-smoke/main.ts`.
+
+### Architecture
+
+```
+[OpenCode TUI]
+   ↓ POST /v1/chat/completions
+[localhost:7777 (our server in @swarm/opencode-plugin)]
+   ↓ runs Conductor
+[swarm-core: Conductor → Frontier (claude/codex) + Workers (ollama/opencode_go)]
+   ↓ Update events (frontier_msg, worker_*, session_done)
+[conductor-stream: translates to OpenAI SSE chunks]
+   ↑ streams back to OpenCode
+[OpenCode renders as native chat]
+```
+
+The provider config is auto-written to `~/.config/swarm/opencode.json` on first boot. The user picks `swarm/conductor` from OpenCode's model picker (Tab key) and starts using swarm.
 
 ## Dev loop
 
