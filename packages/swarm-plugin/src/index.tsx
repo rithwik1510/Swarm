@@ -41,9 +41,14 @@ const tui: TuiPlugin = async (api) => {
       baseBranch: api.state.vcs?.branch ?? "main"
     });
   } catch (err) {
+    const msg = (err as Error).message;
+    const hint = msg.includes("in use") || msg.includes("EADDRINUSE")
+      ? " (port 7777 already taken — close other swarm processes and restart)"
+      : "";
     api.ui.toast({
       variant: "error",
-      message: `swarm server failed to start: ${(err as Error).message}`
+      message: `swarm server failed to start: ${msg}${hint}`,
+      duration: 10_000
     });
   }
 

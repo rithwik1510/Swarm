@@ -40,6 +40,7 @@ export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<S
         throw new Error(`swarm preflight: ${pre.reason}`);
       }
     });
+    await handle.ready;
     return handle;
   }
   const resolved = pre.resolved;
@@ -96,6 +97,7 @@ export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<S
     }
   });
 
+  await handle.ready;
   return handle;
 }
 
