@@ -27,6 +27,11 @@ export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
   const server = Bun.serve({
     port: opts.port,
     hostname: "127.0.0.1",
+    // Bun's default 10s idleTimeout would kill a Conductor mid-run during the
+    // claude planner call (which routinely takes 30-90s). 255 is the max.
+    // We also emit SSE keepalive comments below to keep intermediate proxies
+    // and the client streaming layer happy even during long quiet windows.
+    idleTimeout: 255,
     async fetch(req: Request): Promise<Response> {
       const url = new URL(req.url);
 
@@ -74,6 +79,16 @@ export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
         const encoder = new TextEncoder();
         const body = new ReadableStream<Uint8Array>({
           async start(controller) {
+            // Heartbeat: emit a no-op SSE comment every 5s so the client side
+            // and any intermediate proxies see ongoing activity even when the
+            // claude planner is taking 30-60s before its first chunk lands.
+            const keepalive = setInterval(() => {
+              try {
+                controller.enqueue(encoder.encode(": keepalive\n\n"));
+              } catch {
+                // controller may be closed; ignore
+              }
+            }, 5_000);
             try {
               for await (const chunk of sseStream) {
                 controller.enqueue(encoder.encode(chunk));
@@ -81,6 +96,8 @@ export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
               controller.close();
             } catch (err) {
               controller.error(err);
+            } finally {
+              clearInterval(keepalive);
             }
           },
           cancel() {
