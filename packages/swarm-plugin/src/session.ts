@@ -1,115 +1,94 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { Update } from "@swarm/core";
-import type { WorkerTileData } from "./swarm-pane.tsx";
 
-export interface SwarmSession {
-  userTask: Accessor<string>;
-  frontierTranscript: Accessor<string[]>;
-  workers: Accessor<WorkerTileData[]>;
-  costFrontierUsd: Accessor<number>;
-  costWorkersUsd: Accessor<number>;
-  costSavedVsAllFrontier: Accessor<number>;
-  /** "claude (sonnet)" or empty string before frontier_model_locked arrives. */
-  frontierLabel: Accessor<string>;
-  /** "opencode_go" / "ollama" / "stub" — set on first worker_spawn. */
-  workerBackendName: Accessor<string>;
-  /** Set true on session_done; the runner uses this to trigger merge-review. */
-  finished: Accessor<boolean>;
-  setCostSavedVsAllFrontier: (n: number) => void;
-  applyUpdate: (u: Update) => void;
-  appendFrontierMsg: (chunk: string) => void;
-  appendWorkerProgress: (workerId: string, chunk: string) => void;
+export interface WorkerTile {
+  id: string;
+  modelName: string;
+  taskOneLiner: string;
+  status: "queued" | "running" | "done" | "failed";
+  stdoutTail: string[];
+  costUsd: number;
 }
 
-export function createSwarmSession(): SwarmSession {
-  const [userTask, setUserTask] = createSignal<string>("");
-  const [frontierTranscript, setFrontierTranscript] = createSignal<string[]>([]);
-  const [workers, setWorkers] = createSignal<WorkerTileData[]>([]);
-  const [costFrontierUsd, setCostFrontierUsd] = createSignal(0);
-  const [costWorkersUsd, setCostWorkersUsd] = createSignal(0);
-  const [costSavedVsAllFrontier, setCostSavedVsAllFrontier] = createSignal(0);
-  const [frontierLabel, setFrontierLabel] = createSignal<string>("");
-  const [workerBackendName, setWorkerBackendName] = createSignal<string>("");
-  const [finished, setFinished] = createSignal<boolean>(false);
+export interface PendingMerge {
+  sessionId: string;
+  repoRoot: string;
+  baseBranch: string;
+  stagingBranch: string;
+}
 
-  function applyUpdate(u: Update): void {
-    switch (u.type) {
-      case "session_started":
-        setUserTask(u.userTask);
-        return;
-      case "frontier_msg":
-        setFrontierTranscript((t) => [...t, u.chunk]);
-        return;
-      case "frontier_model_locked":
-        setFrontierLabel(`${u.cli} (${u.model})`);
-        return;
-      case "worker_spawn":
-        setWorkerBackendName(u.backend);
-        setWorkers((w) => [
-          ...w,
-          {
-            id: u.workerId,
-            modelName: u.model || "auto",
-            taskOneLiner: `subtask ${u.subtaskId}`,
-            status: "running",
-            stdoutTail: []
-          }
-        ]);
-        return;
-      case "worker_model_locked":
-        setWorkers((w) =>
-          w.map((tile) => (tile.id === u.workerId ? { ...tile, modelName: u.model } : tile))
-        );
-        return;
-      case "worker_progress":
-        setWorkers((w) =>
-          w.map((tile) =>
-            tile.id === u.workerId
-              ? { ...tile, stdoutTail: [...tile.stdoutTail, u.chunk].slice(-6) }
-              : tile
-          )
-        );
-        return;
-      case "worker_done":
-        setWorkers((w) =>
-          w.map((tile) => (tile.id === u.workerId ? { ...tile, status: "done" } : tile))
-        );
-        setCostWorkersUsd((c) => c + (u.result.costUsd ?? 0));
-        return;
-      case "worker_failed":
-        setWorkers((w) =>
-          w.map((tile) => (tile.id === u.workerId ? { ...tile, status: "failed" } : tile))
-        );
-        return;
-      case "frontier_done":
-        return;
-      case "session_done":
-        setFinished(true);
-        return;
-      default:
-        return;
-    }
+const [activeWorkers, setActiveWorkers] = createSignal<WorkerTile[]>([]);
+const [running, setRunning] = createSignal<boolean>(false);
+const [pendingMergeSig, setPendingMergeSig] = createSignal<PendingMerge | null>(null);
+
+/** Public reactive accessors for the sidebar slot. */
+export const SwarmSession = {
+  workers: activeWorkers as Accessor<WorkerTile[]>,
+  running: running as Accessor<boolean>
+};
+
+/** Pending merge signal — set by swarm-server on session_done; watched by index.tsx. */
+export const PendingMergeStore = {
+  current: pendingMergeSig as Accessor<PendingMerge | null>,
+  set(value: PendingMerge | null): void {
+    setPendingMergeSig(value);
   }
+};
 
-  function appendFrontierMsg(chunk: string): void {
-    setFrontierTranscript((t) => [...t, chunk]);
+/**
+ * Apply an Update event to the singleton. Called from the HTTP server's tee.
+ *
+ * v0: keeps a flat list of all workers seen during the current session, so
+ * the sidebar shows what's happened recently. Cleared on session_started.
+ */
+export function applyUpdateToSidebar(u: Update): void {
+  switch (u.type) {
+    case "session_started":
+      setRunning(true);
+      setActiveWorkers([]);
+      return;
+    case "worker_spawn":
+      setActiveWorkers((list) => [...list, {
+        id: u.workerId,
+        modelName: u.model || "auto",
+        taskOneLiner: `subtask ${u.subtaskId}`,
+        status: "running",
+        stdoutTail: [],
+        costUsd: 0
+      }]);
+      return;
+    case "worker_model_locked":
+      setActiveWorkers((list) =>
+        list.map((w) => (w.id === u.workerId ? { ...w, modelName: u.model } : w))
+      );
+      return;
+    case "worker_progress":
+      setActiveWorkers((list) =>
+        list.map((w) =>
+          w.id === u.workerId
+            ? { ...w, stdoutTail: [...w.stdoutTail, u.chunk].slice(-3) }
+            : w
+        )
+      );
+      return;
+    case "worker_done":
+      setActiveWorkers((list) =>
+        list.map((w) =>
+          w.id === u.workerId
+            ? { ...w, status: "done", costUsd: u.result.costUsd }
+            : w
+        )
+      );
+      return;
+    case "worker_failed":
+      setActiveWorkers((list) =>
+        list.map((w) => (w.id === u.workerId ? { ...w, status: "failed" } : w))
+      );
+      return;
+    case "session_done":
+      setRunning(false);
+      return;
+    default:
+      return;
   }
-
-  function appendWorkerProgress(workerId: string, chunk: string): void {
-    setWorkers((w) =>
-      w.map((tile) =>
-        tile.id === workerId
-          ? { ...tile, stdoutTail: [...tile.stdoutTail, chunk].slice(-6) }
-          : tile
-      )
-    );
-  }
-
-  return {
-    userTask, frontierTranscript, workers,
-    costFrontierUsd, costWorkersUsd, costSavedVsAllFrontier,
-    frontierLabel, workerBackendName, finished,
-    setCostSavedVsAllFrontier, applyUpdate,
-    appendFrontierMsg, appendWorkerProgress
-  };
 }

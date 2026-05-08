@@ -4,6 +4,7 @@ import {
   type ServeHandle, type SwarmStore, type BridgeContext, type Update
 } from "@swarm/core";
 import { mkdirSync } from "node:fs";
+import { applyUpdateToSidebar, PendingMergeStore } from "./session.ts";
 
 export interface StartSwarmServerOptions {
   /** Project root where swarm runs (the directory the user opened in OpenCode). */
@@ -67,19 +68,29 @@ export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<S
         frontierTranscript: { value: "" }
       };
       const stagingBranch = `swarm/${sessionId}/staging`;
-      // Wrap Conductor.run() so we tee Updates into the persist bridge before
-      // yielding them to the SSE translator. baseBranch + stagingBranch are
-      // captured so a future merge-review trigger can reference them.
-      void stagingBranch; // Reserved for Task 8 — pendingMerge signal wiring
-      void baseBranch;   // Reserved for Task 8 — pendingMerge signal wiring
+      // Wrap Conductor.run() so each Update teess into:
+      //   1. sidebar singleton signals (worker tiles)
+      //   2. persist bridge (sessions.db row updates)
+      //   3. pendingMerge signal on session_done (triggers DialogConfirm)
+      // ...before yielding to the SSE translator → OpenCode chat UI.
       return tee(conductor.run(userTask, signal), async (u: Update) => {
+        try { applyUpdateToSidebar(u); } catch {
+          // sidebar update failure must not break the stream
+        }
         try {
-          // Retag session/turn IDs as Conductor uses its own internally
           const tagged = u.type === "session_started" ? { ...u, sessionId } :
                           u.type === "session_done"    ? { ...u, sessionId } : u;
           await applyUpdateToStore(store, tagged, ctx);
         } catch {
           // Persistence is best-effort.
+        }
+        if (u.type === "session_done") {
+          PendingMergeStore.set({
+            sessionId,
+            repoRoot: opts.repoRoot,
+            baseBranch,
+            stagingBranch
+          });
         }
       });
     }

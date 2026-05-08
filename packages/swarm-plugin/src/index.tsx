@@ -1,6 +1,7 @@
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import { openStore, pruneOrphanWorktrees, type ServeHandle } from "@swarm/core";
 import { SwarmWordmark } from "./swarm-wordmark.tsx";
+import { SidebarWorkers } from "./sidebar-workers.tsx";
 import { startSwarmServer } from "./swarm-server.ts";
 import { ensureSwarmProviderInConfig } from "./swarm-config-bootstrap.ts";
 
@@ -12,11 +13,16 @@ const tui: TuiPlugin = async (api) => {
   const projectName = api.state.vcs?.branch ?? "unknown";
 
   // Replace the home_logo slot with the SWARM wordmark (Phase 5 component).
+  // Also inject worker tiles into the sidebar via sidebar_content (the slot
+  // OpenCode's own sidebar plugins — LSP, MCP, files, todos — render into).
   api.slots.register({
     order: 100,
     slots: {
       home_logo() {
         return <SwarmWordmark theme={() => api.theme.current} />;
+      },
+      sidebar_content() {
+        return <SidebarWorkers theme={() => api.theme.current} />;
       }
     }
   });
