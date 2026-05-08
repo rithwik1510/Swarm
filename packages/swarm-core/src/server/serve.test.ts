@@ -89,3 +89,30 @@ test("serveSwarm: GET /v1/models lists swarm/conductor", async () => {
     handle.stop();
   }
 });
+
+test("serveSwarm sets idleTimeout >=120s so long planner calls are not killed", async () => {
+  // We can't read Bun.serve config back directly, so test by behavior:
+  // start a request whose first chunk lands after 12s. Default 10s would kill it.
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async () => {
+      async function* slow() {
+        await new Promise(r => setTimeout(r, 12_000));
+        yield { type: "session_done", sessionId: "s1", totalCostUsd: 0 } satisfies Update;
+      }
+      return slow();
+    }
+  });
+  try {
+    const res = await fetch(`http://127.0.0.1:${handle.port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "swarm/conductor", stream: true, messages: [{ role: "user", content: "hi" }] })
+    });
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain("data: [DONE]");
+  } finally {
+    handle.stop();
+  }
+}, 30_000);
