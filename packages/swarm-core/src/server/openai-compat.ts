@@ -16,6 +16,13 @@ export interface ChatMessage {
   content: string;
 }
 
+/**
+ * Routing mode derived from the request's model id. Selects which backend
+ * handles the chat: the orchestrator (`conductor`) or a raw claude CLI
+ * passthrough (`claude-cli`).
+ */
+export type ChatMode = "conductor" | "claude-cli";
+
 export interface ChatRequest {
   /** The task we'll feed to Conductor.run() — the latest user message's content. */
   userTask: string;
@@ -23,6 +30,8 @@ export interface ChatRequest {
   stream: boolean;
   /** Model identifier as sent by the client. We echo it back in chunks. */
   model: string;
+  /** Routing mode derived from `model`. swarm/claude-cli → claude-cli, else conductor. */
+  mode: ChatMode;
 }
 
 export interface ChatChunkChoice {
@@ -83,9 +92,12 @@ export function parseChatRequest(rawBody: string): ChatRequest {
   if (userMessages.length === 0) throw new Error("no user message in messages array");
   const userTask = String(userMessages[userMessages.length - 1].content ?? "");
   if (userTask.trim().length === 0) throw new Error("user message content is empty");
+  const model = typeof parsed.model === "string" ? parsed.model : "swarm/conductor";
+  const mode: ChatMode = model === "swarm/claude-cli" ? "claude-cli" : "conductor";
   return {
     userTask,
     stream: parsed.stream === true,
-    model: typeof parsed.model === "string" ? parsed.model : "swarm/conductor"
+    model,
+    mode
   };
 }

@@ -87,3 +87,27 @@ test("parseChatRequest throws on missing user message", () => {
   });
   expect(() => parseChatRequest(body)).toThrow(/no user message/i);
 });
+
+test("parseChatRequest detects mode=conductor for swarm/conductor model", () => {
+  const r = parseChatRequest(JSON.stringify({
+    model: "swarm/conductor",
+    messages: [{ role: "user", content: "hi" }]
+  }));
+  expect(r.mode).toBe("conductor");
+});
+
+test("parseChatRequest detects mode=claude-cli for swarm/claude-cli model", () => {
+  const r = parseChatRequest(JSON.stringify({
+    model: "swarm/claude-cli",
+    messages: [{ role: "user", content: "hi" }]
+  }));
+  expect(r.mode).toBe("claude-cli");
+});
+
+test("parseChatRequest defaults mode=conductor for any unknown model", () => {
+  const r = parseChatRequest(JSON.stringify({
+    model: "swarm/whatever",
+    messages: [{ role: "user", content: "hi" }]
+  }));
+  expect(r.mode).toBe("conductor");
+});
