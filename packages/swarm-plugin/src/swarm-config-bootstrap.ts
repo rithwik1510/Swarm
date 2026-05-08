@@ -55,7 +55,8 @@ export async function ensureSwarmProviderInConfig(port: number): Promise<void> {
     existing &&
     existing.npm === "@ai-sdk/openai-compatible" &&
     existing.options?.baseURL === wantBaseURL &&
-    existing.models?.[MODEL_KEY] !== undefined;
+    existing.models?.["conductor"] !== undefined &&
+    existing.models?.["claude-cli"] !== undefined;
 
   if (alreadyOK) return;
 
@@ -68,8 +69,11 @@ export async function ensureSwarmProviderInConfig(port: number): Promise<void> {
       apiKey: "swarm-localhost"
     },
     models: {
-      [MODEL_KEY]: {
-        name: "Swarm Conductor"
+      "claude-cli": {
+        name: "Claude CLI"
+      },
+      "conductor": {
+        name: "swarm"
       }
     }
   };
