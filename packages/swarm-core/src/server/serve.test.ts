@@ -120,6 +120,44 @@ test("serveSwarm ready rejects when port already in use", async () => {
   expect(String((err as Error).message)).toMatch(/in use|EADDRINUSE/i);
 });
 
+test("serveSwarm routes model=swarm/claude-cli to claude-relay (no Conductor)", async () => {
+  let conductorCalled = false;
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async () => {
+      conductorCalled = true;
+      return (async function* () {})();
+    },
+    runClaudeRelay: (userTask) => {
+      async function* gen() {
+        yield "data: " + JSON.stringify({
+          id: "x", object: "chat.completion.chunk", model: "swarm/claude-cli",
+          choices: [{ index: 0, delta: { content: `echo: ${userTask}` }, finish_reason: null }]
+        }) + "\n\n";
+        yield "data: [DONE]\n\n";
+      }
+      return gen();
+    }
+  });
+  await handle.ready;
+  try {
+    const res = await fetch(`http://127.0.0.1:${handle.port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "swarm/claude-cli",
+        stream: true,
+        messages: [{ role: "user", content: "hello" }]
+      })
+    });
+    const body = await res.text();
+    expect(body).toContain("echo: hello");
+    expect(conductorCalled).toBe(false);
+  } finally {
+    handle.stop();
+  }
+});
+
 test("serveSwarm sets idleTimeout >=120s so long planner calls are not killed", async () => {
   // We can't read Bun.serve config back directly, so test by behavior:
   // start a request whose first chunk lands after 12s. Default 10s would kill it.

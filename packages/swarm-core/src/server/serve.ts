@@ -2,6 +2,7 @@ import { newId } from "../ipc/id.ts";
 import type { Update } from "../ipc/types.ts";
 import { parseChatRequest } from "./openai-compat.ts";
 import { conductorToSSE } from "./conductor-stream.ts";
+import { relayClaudeToSSE } from "./claude-relay.ts";
 
 export interface ServeSwarmOptions {
   /** TCP port. 0 = OS picks a free port (the chosen port appears in `handle.port`). */
@@ -12,6 +13,17 @@ export interface ServeSwarmOptions {
    * disconnect. Returns an AsyncIterable<Update> — typically a Conductor.run().
    */
   runConductor: (userTask: string, signal: AbortSignal) => Promise<AsyncIterable<Update>>;
+  /**
+   * Optional override for the claude-cli relay path. Receives the userTask and
+   * relay options (id + model + abort signal) and returns an SSE-formatted
+   * AsyncIterable<string>. Tests use this to avoid spawning a real claude
+   * subprocess. Production leaves this undefined and falls back to
+   * `relayClaudeToSSE`.
+   */
+  runClaudeRelay?: (
+    userTask: string,
+    opts: { id: string; model: string; signal: AbortSignal }
+  ) => AsyncIterable<string>;
 }
 
 export interface ServeHandle {
@@ -28,6 +40,48 @@ export interface ServeHandle {
 }
 
 const MODEL_ID = "swarm/conductor";
+
+/**
+ * Drain an AsyncIterable<string> into an SSE Response. Adds a 5s keepalive
+ * comment so intermediate proxies and the client side stay attentive even
+ * when the planner is taking 30-90s before its first chunk lands. Calls
+ * `ac.abort()` on client cancel.
+ */
+function streamSSE(source: AsyncIterable<string>, ac: AbortController): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const keepalive = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(": keepalive\n\n"));
+        } catch {
+          // controller may be closed; ignore
+        }
+      }, 5_000);
+      try {
+        for await (const chunk of source) {
+          controller.enqueue(encoder.encode(chunk));
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      } finally {
+        clearInterval(keepalive);
+      }
+    },
+    cancel() {
+      ac.abort();
+    }
+  });
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache, no-transform",
+      "connection": "keep-alive"
+    }
+  });
+}
 
 export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
   let server: ReturnType<typeof Bun.serve> | null = null;
@@ -70,9 +124,18 @@ export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
         }
 
         const ac = new AbortController();
-        // If the client disconnects mid-stream, abort our Conductor.
+        // If the client disconnects mid-stream, abort our backend.
         req.signal.addEventListener("abort", () => ac.abort(), { once: true });
 
+        if (parsed.mode === "claude-cli") {
+          const id = `chatcmpl-${newId()}`;
+          const relay = opts.runClaudeRelay
+            ? opts.runClaudeRelay(parsed.userTask, { id, model: parsed.model, signal: ac.signal })
+            : relayClaudeToSSE(parsed.userTask, { id, model: parsed.model });
+          return streamSSE(relay, ac);
+        }
+
+        // conductor path
         let updates: AsyncIterable<Update>;
         try {
           updates = await opts.runConductor(parsed.userTask, ac.signal);
@@ -84,44 +147,7 @@ export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
         }
 
         const id = `chatcmpl-${newId()}`;
-        const sseStream = conductorToSSE(updates, { id, model: parsed.model });
-        const encoder = new TextEncoder();
-        const body = new ReadableStream<Uint8Array>({
-          async start(controller) {
-            // Heartbeat: emit a no-op SSE comment every 5s so the client side
-            // and any intermediate proxies see ongoing activity even when the
-            // claude planner is taking 30-60s before its first chunk lands.
-            const keepalive = setInterval(() => {
-              try {
-                controller.enqueue(encoder.encode(": keepalive\n\n"));
-              } catch {
-                // controller may be closed; ignore
-              }
-            }, 5_000);
-            try {
-              for await (const chunk of sseStream) {
-                controller.enqueue(encoder.encode(chunk));
-              }
-              controller.close();
-            } catch (err) {
-              controller.error(err);
-            } finally {
-              clearInterval(keepalive);
-            }
-          },
-          cancel() {
-            ac.abort();
-          }
-        });
-
-        return new Response(body, {
-          status: 200,
-          headers: {
-            "content-type": "text/event-stream",
-            "cache-control": "no-cache, no-transform",
-            "connection": "keep-alive"
-          }
-        });
+        return streamSSE(conductorToSSE(updates, { id, model: parsed.model }), ac);
       }
 
       return new Response("Not Found", { status: 404 });
