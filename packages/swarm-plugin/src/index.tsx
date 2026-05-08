@@ -1,9 +1,12 @@
+import { createEffect } from "solid-js";
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import { openStore, pruneOrphanWorktrees, type ServeHandle } from "@swarm/core";
 import { SwarmWordmark } from "./swarm-wordmark.tsx";
 import { SidebarWorkers } from "./sidebar-workers.tsx";
 import { startSwarmServer } from "./swarm-server.ts";
 import { ensureSwarmProviderInConfig } from "./swarm-config-bootstrap.ts";
+import { PendingMergeStore } from "./session.ts";
+import { showMergeReview } from "./merge-review-dialog.tsx";
 
 const id = "swarm:opencode-plugin";
 
@@ -54,6 +57,18 @@ const tui: TuiPlugin = async (api) => {
       });
     });
   }
+
+  // Watch for pending merges and show DialogConfirm. The signal is set by
+  // swarm-server when session_done fires through the conductor tee.
+  createEffect(() => {
+    const pending = PendingMergeStore.current();
+    if (!pending) return;
+    showMergeReview({
+      api,
+      pending,
+      onResolved: () => PendingMergeStore.set(null)
+    });
+  });
 
   // Slash commands: /swarm-cleanup only — no /swarm route any more, since
   // OpenCode home + swarm provider IS the entry point for swarm work.
