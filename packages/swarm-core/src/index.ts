@@ -56,4 +56,6 @@ export type { ServeHandle, ServeSwarmOptions } from "./server/serve.ts";
 export { conductorToSSE } from "./server/conductor-stream.ts";
 export type { ConductorToSSEOptions } from "./server/conductor-stream.ts";
 export { encodeChunk, encodeDoneMarker, parseChatRequest } from "./server/openai-compat.ts";
-export type { ChatChunk, ChatChunkChoice, ChatRequest, ChatMessage } from "./server/openai-compat.ts";
+export type { ChatChunk, ChatChunkChoice, ChatRequest, ChatMessage, ChatMode } from "./server/openai-compat.ts";
+export { relayClaudeToSSE } from "./server/claude-relay.ts";
+export type { RelayOptions } from "./server/claude-relay.ts";
