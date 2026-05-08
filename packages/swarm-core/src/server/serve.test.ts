@@ -90,6 +90,36 @@ test("serveSwarm: GET /v1/models lists swarm/conductor", async () => {
   }
 });
 
+test("serveSwarm exposes a ready promise that resolves after bind", async () => {
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async () => (async function* () {})()
+  });
+  try {
+    await handle.ready;
+    expect(handle.port).toBeGreaterThan(0);
+  } finally {
+    handle.stop();
+  }
+});
+
+test("serveSwarm ready rejects when port already in use", async () => {
+  const a = serveSwarm({ port: 0, runConductor: async () => (async function* () {})() });
+  await a.ready;
+  const taken = a.port;
+  let err: unknown;
+  const b = serveSwarm({ port: taken, runConductor: async () => (async function* () {})() });
+  try {
+    await b.ready;
+  } catch (e) {
+    err = e;
+  }
+  a.stop();
+  b.stop();
+  expect(err).toBeDefined();
+  expect(String((err as Error).message)).toMatch(/in use|EADDRINUSE/i);
+});
+
 test("serveSwarm sets idleTimeout >=120s so long planner calls are not killed", async () => {
   // We can't read Bun.serve config back directly, so test by behavior:
   // start a request whose first chunk lands after 12s. Default 10s would kill it.

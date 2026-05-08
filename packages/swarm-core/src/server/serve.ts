@@ -17,6 +17,12 @@ export interface ServeSwarmOptions {
 export interface ServeHandle {
   /** The actual port the server bound to. */
   readonly port: number;
+  /**
+   * Resolves once the server has bound to its port. Rejects synchronously-but-
+   * surfaced-as-a-promise if Bun.serve throws on bind (e.g. EADDRINUSE).
+   * Callers should `await handle.ready` before assuming the server is live.
+   */
+  readonly ready: Promise<void>;
   /** Stop the server. Idempotent. */
   stop: () => void;
 }
@@ -24,7 +30,10 @@ export interface ServeHandle {
 const MODEL_ID = "swarm/conductor";
 
 export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
-  const server = Bun.serve({
+  let server: ReturnType<typeof Bun.serve> | null = null;
+  const ready = new Promise<void>((resolve, reject) => {
+    try {
+      server = Bun.serve({
     port: opts.port,
     hostname: "127.0.0.1",
     // Bun's default 10s idleTimeout would kill a Conductor mid-run during the
@@ -117,15 +126,21 @@ export function serveSwarm(opts: ServeSwarmOptions): ServeHandle {
 
       return new Response("Not Found", { status: 404 });
     }
+      });
+      resolve();
+    } catch (err) {
+      reject(err);
+    }
   });
 
   return {
     get port() {
-      return server.port;
+      return server?.port ?? 0;
     },
+    ready,
     stop() {
       try {
-        server.stop(true);
+        server?.stop(true);
       } catch {
         // already stopped
       }
