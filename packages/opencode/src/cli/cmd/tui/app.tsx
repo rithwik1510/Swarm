@@ -238,6 +238,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     dialog,
     keybind,
     kv,
+    local,
     route,
     routes,
     bump: () => setRouteRev((x) => x + 1),

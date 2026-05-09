@@ -255,6 +255,10 @@ export function createTuiPluginApi(opts: Opts = {}): HostPluginApi {
           return createPluginKeybind(key, defaults, over)
         }),
     },
+    model: {
+      current: () => undefined,
+      set: () => {},
+    },
     tuiConfig: opts.tuiConfig ?? {},
     kv: {
       get: kvGet,

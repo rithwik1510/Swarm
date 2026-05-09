@@ -3,6 +3,7 @@ import type { TuiDialogSelectOption, TuiPluginApi, TuiRouteDefinition, TuiSlotPr
 import type { useCommandDialog } from "@tui/component/dialog-command"
 import type { useEvent } from "@tui/context/event"
 import type { useKeybind } from "@tui/context/keybind"
+import type { useLocal } from "@tui/context/local"
 import type { useRoute } from "@tui/context/route"
 import type { useSDK } from "@tui/context/sdk"
 import type { useSync } from "@tui/context/sync"
@@ -33,6 +34,7 @@ type Input = {
   dialog: ReturnType<typeof useDialog>
   keybind: ReturnType<typeof useKeybind>
   kv: ReturnType<typeof useKV>
+  local: ReturnType<typeof useLocal>
   route: ReturnType<typeof useRoute>
   routes: RouteMap
   bump: () => void
@@ -315,6 +317,14 @@ export function createTuiApi(input: Input): TuiPluginApi {
       },
       create(defaults, overrides) {
         return createPluginKeybind(input.keybind, defaults, overrides)
+      },
+    },
+    model: {
+      current() {
+        return input.local.model.current()
+      },
+      set({ providerID, modelID }) {
+        input.local.model.set({ providerID, modelID }, { recent: true })
       },
     },
     get tuiConfig() {

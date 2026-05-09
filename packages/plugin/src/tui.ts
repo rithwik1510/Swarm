@@ -474,6 +474,16 @@ export type TuiPluginApi = {
     print: (key: string) => string
     create: (defaults: TuiKeybindMap, overrides?: Record<string, unknown>) => TuiKeybindSet
   }
+  model: {
+    /** Returns the currently selected model, or undefined if none. */
+    current: () => { providerID: string; modelID: string } | undefined
+    /**
+     * Switch the active model for the current session. Mirrors what the user
+     * does in the /models picker. The change is reflected immediately in the
+     * bottom-right model badge and applies to the next prompt submission.
+     */
+    set: (input: { providerID: string; modelID: string }) => void
+  }
   readonly tuiConfig: Frozen<TuiConfigView>
   kv: TuiKV
   state: TuiState
