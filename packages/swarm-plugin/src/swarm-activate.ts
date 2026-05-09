@@ -51,15 +51,29 @@ export async function activateSwarm(args: ActivateArgs): Promise<void> {
     after?.providerID === SWARM_PROVIDER_ID && after?.modelID === CONDUCTOR_MODEL_ID;
 
   if (!switched) {
+    // Dump what OpenCode actually has so we can see WHY the swap was rejected.
+    const providers = api.state.provider;
+    const swarmProvider = providers.find((p) => p.id === SWARM_PROVIDER_ID);
+    const lines: string[] = [];
+    lines.push(`Tried: switch ${before ? `${before.providerID}/${before.modelID}` : "(none)"} → ${SWARM_PROVIDER_ID}/${CONDUCTOR_MODEL_ID}`);
+    lines.push(`Result: still ${after ? `${after.providerID}/${after.modelID}` : "(none)"}`);
+    lines.push("");
+    if (!swarmProvider) {
+      lines.push(`OpenCode's loaded providers do not include 'swarm'.`);
+      lines.push(`Loaded: ${providers.map((p) => p.id).join(", ") || "(none)"}`);
+      lines.push("");
+      lines.push(`Fix: Ctrl+C the bun dev terminal, run \`rm ~/.config/swarm/opencode.json\`, run \`bun install\` once, then \`bun dev\` again. The plugin re-writes the config on first boot but OpenCode only reads providers ONCE at startup.`);
+    } else {
+      const knownModels = Object.keys(swarmProvider.models ?? {});
+      lines.push(`The 'swarm' provider IS loaded but model '${CONDUCTOR_MODEL_ID}' is missing.`);
+      lines.push(`Known swarm models: ${knownModels.join(", ") || "(none)"}`);
+      lines.push("");
+      lines.push(`Fix: \`rm ~/.config/swarm/opencode.json\`, then restart bun dev so the plugin re-writes the config with the correct model list.`);
+    }
     api.ui.dialog.replace(() =>
       api.ui.DialogConfirm({
         title: "Swarm activation failed",
-        message:
-          `The swarm provider isn't registered with OpenCode's server.\n\n` +
-          `What you saw in /models: ${before ? `${before.providerID}/${before.modelID}` : "(none)"} → tried to switch to ${SWARM_PROVIDER_ID}/${CONDUCTOR_MODEL_ID}, still ${after ? `${after.providerID}/${after.modelID}` : "(none)"}.\n\n` +
-          `Fix: fully exit swarm (Ctrl+C in the bun dev terminal), then ` +
-          `'rm ~/.config/swarm/opencode.json' and 'bun dev' again. The plugin re-writes the config on boot — but OpenCode only reads providers ONCE at startup, so the file must exist BEFORE OpenCode boots.\n\n` +
-          `Or open /models and check whether 'Claude CLI' / 'swarm' appear under the swarm provider. If they don't, the provider isn't loaded.`,
+        message: lines.join("\n"),
         onConfirm() { api.ui.dialog.clear(); },
         onCancel() { api.ui.dialog.clear(); }
       })
