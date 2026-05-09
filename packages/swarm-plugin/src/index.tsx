@@ -7,6 +7,8 @@ import { startSwarmServer } from "./swarm-server.ts";
 import { ensureSwarmProviderInConfig } from "./swarm-config-bootstrap.ts";
 import { PendingMergeStore } from "./session.ts";
 import { showMergeReview } from "./merge-review-dialog.tsx";
+import { activateSwarm } from "./swarm-activate.ts";
+import { exitSwarm } from "./swarm-exit.ts";
 
 const id = "swarm:opencode-plugin";
 
@@ -75,9 +77,27 @@ const tui: TuiPlugin = async (api) => {
     });
   });
 
-  // Slash commands: /swarm-cleanup only — no /swarm route any more, since
-  // OpenCode home + swarm provider IS the entry point for swarm work.
+  // Slash commands: /swarm activates frontier+worker mode, /swarm-exit reverts
+  // to the Claude CLI passthrough, /swarm-cleanup prunes orphaned worktrees.
   api.command.register(() => [
+    {
+      title: "Swarm: activate (frontier + workers)",
+      value: "swarm.activate",
+      slash: { name: "swarm" },
+      category: "Swarm",
+      async onSelect() {
+        await activateSwarm({ api, swarmHome });
+      }
+    },
+    {
+      title: "Swarm: exit (back to Claude CLI)",
+      value: "swarm.exit",
+      slash: { name: "swarm-exit" },
+      category: "Swarm",
+      onSelect() {
+        exitSwarm(api);
+      }
+    },
     {
       title: "Swarm: cleanup orphaned worktrees",
       value: "swarm.cleanup",
