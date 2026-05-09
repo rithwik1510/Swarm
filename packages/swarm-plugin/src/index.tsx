@@ -9,6 +9,7 @@ import { PendingMergeStore } from "./session.ts";
 import { showMergeReview } from "./merge-review-dialog.tsx";
 import { activateSwarm } from "./swarm-activate.ts";
 import { exitSwarm } from "./swarm-exit.ts";
+import { SwarmModeBadge } from "./swarm-mode-badge.tsx";
 
 const id = "swarm:opencode-plugin";
 
@@ -28,6 +29,12 @@ const tui: TuiPlugin = async (api) => {
       },
       sidebar_content() {
         return <SidebarWorkers theme={() => api.theme.current} />;
+      },
+      session_prompt_right() {
+        return <SwarmModeBadge api={api} theme={() => api.theme.current} />;
+      },
+      home_prompt_right() {
+        return <SwarmModeBadge api={api} theme={() => api.theme.current} />;
       }
     }
   });
