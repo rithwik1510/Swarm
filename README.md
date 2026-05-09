@@ -20,14 +20,16 @@ bun run packages/swarm-plugin/build
 
 ## Use
 
-In OpenCode:
+In OpenCode (the swarm TUI):
 
 | Command | Effect |
 |---|---|
-| `/swarm` | Open the project picker (past sessions + start new) |
-| `/swarm-cleanup` | Remove orphaned worktrees from crashed sessions |
+| `/swarm` | Activate swarm orchestration: frontier + workers. Preflights worker backend first. |
+| `/swarm-exit` | Deactivate swarm; revert active model to Claude CLI. |
+| `/swarm-cleanup` | Remove orphaned worktrees from crashed sessions. |
+| `/models` (Tab) | Pick `Claude CLI` for raw passthrough chat, or `swarm` for orchestration (or use `/swarm` to switch). |
 
-In the picker: Up/Down to navigate, Enter to select. "+ New session" prompts for a task. Past sessions open in read-only replay. Session ends → merge-review dialog → approve/reject.
+Typical flow: pick `Claude CLI` from `/models`, chat normally. Mid-conversation, type `/swarm` to upgrade to orchestrated mode — your next prompt runs frontier + workers, and the bottom-right model badge changes to read `swarm`. `/swarm-exit` returns to claude-cli passthrough.
 
 ## Config
 
@@ -52,7 +54,7 @@ with swarm:     $20 frontier sub + $10 OpenCode Go = ~$30/mo total
 
 ## Status
 
-v0 phase 6 complete. Swarm runs through OpenCode's native chat UI — same prompt, same streaming, same theme. Under the hood: a local OpenAI-compatible server at `http://127.0.0.1:7777/v1` hosts the `swarm/conductor` model that OpenCode calls; our server runs the swarm orchestration and streams events back as SSE chunks. Worker activity visible in the sidebar.
+v0 phase 7 complete. Swarm runs as a normal OpenCode session. Two models live in the swarm provider: `claude-cli` (raw claude subprocess passthrough — visible as "Claude CLI" in the picker) and `conductor` (full orchestration — visible as "swarm"). Users start in claude-cli, type `/swarm` mid-conversation to switch into orchestration. Frontier transcript streams inline, worker tiles render in the sidebar. `/swarm-exit` reverts. Local server uses `idleTimeout: 255s` + 5s SSE keepalive so long planner calls don't trip Bun's default 10s timeout.
 
 Run `cd packages/swarm-core && bun test` (90 tests). Live smoke: `bun run examples/live-smoke/main.ts`.
 
