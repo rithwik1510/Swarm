@@ -84,10 +84,31 @@ function streamSSE(source: AsyncIterable<string>, ac: AbortController): Response
       });
 
       try {
+        let aborted = false;
         while (true) {
           const next = await Promise.race([iterator.next(), abortPromise]);
-          if (next.done) break;
+          if (next.done) {
+            // If the source itself completed naturally it has already emitted
+            // its own finish + [DONE] markers. If we broke out via abort, the
+            // source is mid-stream — emit a synthetic end-of-stream so
+            // OpenCode's openai-compat client sees a clean turn and unblocks
+            // the prompt input. Without this, an Esc mid-stream leaves the
+            // chat stuck in "in flight" forever waiting for [DONE].
+            if (ac.signal.aborted) aborted = true;
+            break;
+          }
           controller.enqueue(encoder.encode(next.value));
+        }
+        if (aborted) {
+          try {
+            controller.enqueue(encoder.encode(
+              "data: " + JSON.stringify({
+                id: "abort", object: "chat.completion.chunk", model: "swarm/conductor",
+                choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+              }) + "\n\n"
+            ));
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+          } catch { /* controller may be closed */ }
         }
         controller.close();
       } catch (err) {

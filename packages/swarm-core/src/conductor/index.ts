@@ -187,23 +187,36 @@ export class Conductor {
       // Empty-plan fast path: the planner decided no subtasks are warranted
       // (chat / greeting / question / unclear ask). Without this branch the
       // dispatch loop terminates immediately and the user sees just the
-      // "Plan: empty" line with no actual reply. Spawn claude as a chat and
-      // stream its response through frontier_msg events, then fall through —
-      // the dispatch loop will see nothing to do and exit, finally cleans up,
-      // and session_done fires naturally.
+      // "Plan: empty" line with no actual reply. Spawn claude as a chat with
+      // explicit cwd, abort-on-Esc, and a 60s timeout, and stream its
+      // response through frontier_msg. After it finishes, fall through — the
+      // dispatch loop exits immediately (no subtasks), finally cleans up,
+      // and session_done is yielded.
       if (plan.length === 0) {
         // Drain plan_ready first so the header appears before the chat body.
         while (events.length > 0) yield events.shift()!;
+        // Visible "something is happening" feedback so the user doesn't think
+        // the TUI is frozen during the (1-30s) claude latency.
+        yield { type: "frontier_msg", chunk: "\n💬 Asking Claude CLI…\n\n" };
         try {
-          for await (const text of spawnClaudeText([
-            "--max-turns", "1",
-            "--output-format", "stream-json",
-            "--print",
-            "--verbose",
-            "-p", userTask
-          ])) {
+          let yielded = false;
+          for await (const text of spawnClaudeText(
+            [
+              "--model", "sonnet",
+              "--max-turns", "1",
+              "--output-format", "stream-json",
+              "--print",
+              "--verbose",
+              "-p", userTask
+            ],
+            { cwd: this.repoRoot, signal: ac.signal, timeoutMs: 60_000 }
+          )) {
             if (ac.signal.aborted) break;
+            yielded = true;
             yield { type: "frontier_msg", chunk: text };
+          }
+          if (!yielded && !ac.signal.aborted) {
+            yield { type: "frontier_msg", chunk: "(claude returned no output)\n" };
           }
         } catch (err) {
           yield { type: "frontier_msg", chunk: `\n[chat error] ${(err as Error).message}\n` };

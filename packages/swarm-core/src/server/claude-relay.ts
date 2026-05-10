@@ -22,19 +22,55 @@ const DEFAULT_ARGS = [
   "--verbose"
 ];
 
+export interface SpawnClaudeTextOptions {
+  /** Working directory for the spawned process. Defaults to process.cwd(). */
+  cwd?: string;
+  /** Aborts the spawned subprocess when this signal fires. Esc-to-interrupt. */
+  signal?: AbortSignal;
+  /**
+   * Hard timeout. Kills the subprocess and ends the iterator if claude does
+   * not finish within this many ms. Default 60s — covers slow networks, far
+   * exceeds typical claude planner latency.
+   */
+  timeoutMs?: number;
+}
+
 /**
  * Spawn `claude` via Bun.spawn pipe mode and yield decoded text fragments
  * from stream-json `assistant` events. Exported so the Conductor can fall
  * back to a chat-only response when the planner returns an empty plan.
+ *
+ * Cancellation: if `signal` is provided, an abort kills the subprocess and
+ * ends the iterator promptly. `timeoutMs` does the same on a wall-clock
+ * deadline. Both are critical so Esc reliably unfreezes the chat.
  */
-export async function* spawnClaudeText(argv: string[]): AsyncIterable<string> {
+export async function* spawnClaudeText(
+  argv: string[],
+  opts: SpawnClaudeTextOptions = {}
+): AsyncIterable<string> {
+  const timeoutMs = opts.timeoutMs ?? 60_000;
   // Pipe mode: stdin "ignore" + stdout/stderr "pipe" gives us a non-TTY child,
   // which auto-skips both the workspace-trust dialog and the welcome banner.
   const proc = Bun.spawn(["claude", ...argv], {
+    cwd: opts.cwd,
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe"
   });
+
+  // Wire abort + timeout to subprocess kill so a stuck claude doesn't pin the
+  // turn and so Esc reliably unblocks the user's TUI.
+  let killed: "abort" | "timeout" | null = null;
+  const onAbort = () => {
+    killed ??= "abort";
+    try { proc.kill(); } catch { /* already dead */ }
+  };
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => {
+    killed ??= "timeout";
+    try { proc.kill(); } catch { /* already dead */ }
+  }, timeoutMs);
+
   const reader = proc.stdout.getReader();
   const decoder = new TextDecoder();
   let buf = "";
@@ -64,12 +100,21 @@ export async function* spawnClaudeText(argv: string[]): AsyncIterable<string> {
       }
     }
     const code = await proc.exited;
+    if (killed === "abort") return;  // user pressed Esc — bail silently
+    if (killed === "timeout") {
+      throw new Error(`claude exceeded ${timeoutMs}ms timeout. Check that 'claude' is on PATH and authenticated.`);
+    }
     if (code !== 0) {
       const err = await new Response(proc.stderr).text();
-      throw new Error(`claude exited ${code}: ${err.slice(0, 500)}`);
+      throw new Error(`claude exited ${code}: ${err.slice(0, 500) || "(no stderr)"}`);
     }
   } finally {
-    reader.releaseLock();
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onAbort);
+    try { reader.releaseLock(); } catch { /* ignore */ }
+    // Ensure the subprocess is dead before we resolve — avoids dangling claude
+    // processes when the user aborts mid-stream.
+    try { proc.kill(); } catch { /* already dead */ }
   }
 }
 
