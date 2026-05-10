@@ -74,10 +74,18 @@ export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<S
         frontierTranscript: { value: "" }
       };
       const stagingBranch = `swarm/${sessionId}/staging`;
+      // Track whether the session actually produced any code changes. The
+      // merge-review dialog must only fire when there's something to merge —
+      // otherwise a chat-only "hi" session pops a dialog whose stagingDiff
+      // resolves to empty/error, the dialog hangs in "Loading staging diff…",
+      // input stays disabled, and the chat appears frozen even though the
+      // SSE stream completed cleanly. Fixed by gating PendingMergeStore.set
+      // on at least one worker_done event.
+      let producedChanges = false;
       // Wrap Conductor.run() so each Update tees into:
       //   1. sidebar singleton signals (worker tiles)
       //   2. persist bridge (sessions.db row updates)
-      //   3. pendingMerge signal on session_done (triggers DialogConfirm)
+      //   3. pendingMerge signal on session_done IF code was changed
       // ...before yielding to the SSE translator → OpenCode chat UI.
       return tee(conductor.run(userTask, signal), async (u: Update) => {
         try { applyUpdateToSidebar(u); } catch {
@@ -90,7 +98,10 @@ export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<S
         } catch {
           // Persistence is best-effort.
         }
-        if (u.type === "session_done") {
+        if (u.type === "worker_done") {
+          producedChanges = true;
+        }
+        if (u.type === "session_done" && producedChanges) {
           PendingMergeStore.set({
             sessionId,
             repoRoot: opts.repoRoot,
