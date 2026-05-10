@@ -10,6 +10,7 @@ import { showMergeReview } from "./merge-review-dialog.tsx";
 import { activateSwarm } from "./swarm-activate.ts";
 import { exitSwarm } from "./swarm-exit.ts";
 import { SwarmModeBadge } from "./swarm-mode-badge.tsx";
+import { showSwarmConfigDialog } from "./swarm-config-dialog.tsx";
 
 const id = "swarm:opencode-plugin";
 
@@ -103,6 +104,15 @@ const tui: TuiPlugin = async (api) => {
       category: "Swarm",
       onSelect() {
         exitSwarm(api);
+      }
+    },
+    {
+      title: "Swarm: configure (frontier + worker)",
+      value: "swarm.config",
+      slash: { name: "swarm-config" },
+      category: "Swarm",
+      onSelect() {
+        showSwarmConfigDialog({ api, swarmHome });
       }
     },
     {

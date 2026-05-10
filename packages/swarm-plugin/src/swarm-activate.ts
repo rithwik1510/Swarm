@@ -1,6 +1,7 @@
 import type { TuiPluginApi } from "@opencode-ai/plugin/tui";
 import { loadConfig } from "@swarm/core";
 import { workerReady } from "./worker-preflight.ts";
+import { showSwarmConfigDialog } from "./swarm-config-dialog.tsx";
 
 const SWARM_PROVIDER_ID = "swarm";
 const CONDUCTOR_MODEL_ID = "conductor";
@@ -17,15 +18,27 @@ export async function activateSwarm(args: ActivateArgs): Promise<void> {
   const ready = await workerReady({ cfg });
 
   if (!ready.ok) {
+    // Offer one-click jump into /swarm-config so the user can switch the
+    // worker backend without leaving the TUI. Confirm = open the picker;
+    // Cancel = bail and let the user fix it manually.
     api.ui.dialog.replace(() =>
       api.ui.DialogConfirm({
-        title: "Swarm needs a worker model",
+        title: "Swarm worker not reachable",
         message:
-          ready.suggested === "opencode-go"
-            ? `No worker backend is configured.\n\nReason: ${ready.reason}\n\nThe quickest fix is OpenCode Go ($10/mo). Set OPENCODE_GO_API_KEY in your environment, then run /swarm again.\n\nOr cancel and use Ollama (free, local).`
-            : `No worker backend is configured.\n\nReason: ${ready.reason}\n\nInstall Ollama and pull qwen3-coder:7b, then run /swarm again.`,
+          `${ready.reason}\n\n` +
+          `Press Enter to open /swarm-config and switch backend, or Esc to cancel.`,
         onConfirm() {
           api.ui.dialog.clear();
+          showSwarmConfigDialog({
+            api,
+            swarmHome,
+            onDone(saved) {
+              if (saved) {
+                // Re-run activation now that the user has updated the config.
+                void activateSwarm({ api, swarmHome });
+              }
+            }
+          });
         },
         onCancel() {
           api.ui.dialog.clear();
