@@ -18,37 +18,42 @@ export interface StartSwarmServerOptions {
 }
 
 /**
- * Start the local OpenAI-compatible server. Returns a ServeHandle the caller
- * is responsible for stopping on plugin dispose.
+ * Start the local OpenAI-compatible server.
  *
- * Each incoming /v1/chat/completions POST creates a fresh Conductor with the
- * adapters resolved at server-start time. The Update stream from Conductor.run()
- * is also persisted to the SwarmStore (via applyUpdateToStore) so OpenCode's
- * native session-history surface picks up swarm sessions naturally.
+ * IMPORTANT: config + preflight are resolved PER-REQUEST inside runConductor,
+ * NOT at server boot. This is non-obvious but correct: the user can change
+ * worker backends, supply an OpenCode Go API key, or switch frontier CLIs via
+ * /swarm-config AFTER the server has booted, and we want those changes to
+ * take effect on the next prompt without a TUI restart. An earlier
+ * implementation cached `resolved` (or the failure reason) at boot, which
+ * caused the `swarm preflight: ... OPENCODE_GO_API_KEY env var is not set`
+ * error to be thrown forever even after the user successfully set the key
+ * via the in-TUI config dialog.
+ *
+ * Cost: each request runs ~100ms of preflight (where claude / where codex +
+ * config-shape validation). Acceptable for human-driven prompts; cache if
+ * load tests show it's a bottleneck.
  */
 export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<ServeHandle> {
   mkdirSync(opts.swarmHome, { recursive: true });
   const store: SwarmStore = openStore({ path: `${opts.swarmHome}/sessions.db` });
-  const cfg = await loadConfig(opts.swarmHome);
-  const pre = await preflightCheck(cfg);
-  if (!pre.ok) {
-    // Preflight failed: still start the server, but make it return 503.
-    // Users see a clear reason in the chat instead of a hung request.
-    const handle = serveSwarm({
-      port: 7777,
-      runConductor: async () => {
-        throw new Error(`swarm preflight: ${pre.reason}`);
-      }
-    });
-    await handle.ready;
-    return handle;
-  }
-  const resolved = pre.resolved;
   const baseBranch = opts.baseBranch ?? "main";
 
   const handle = serveSwarm({
     port: 7777,
     runConductor: async (userTask, signal) => {
+      // Re-read config + re-run preflight on EVERY request so /swarm-config
+      // changes take effect without restart. preflightCheck reads
+      // process.env.OPENCODE_GO_API_KEY live, so an API key set via the
+      // dialog (which mutates process.env in this same process) is picked
+      // up here without delay.
+      const cfg = await loadConfig(opts.swarmHome);
+      const pre = await preflightCheck(cfg);
+      if (!pre.ok) {
+        throw new Error(`swarm preflight: ${pre.reason}`);
+      }
+      const resolved = pre.resolved;
+
       const sessionId = newId();
       const turnId = newId();
       const conductor = new Conductor({
@@ -69,7 +74,7 @@ export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<S
         frontierTranscript: { value: "" }
       };
       const stagingBranch = `swarm/${sessionId}/staging`;
-      // Wrap Conductor.run() so each Update teess into:
+      // Wrap Conductor.run() so each Update tees into:
       //   1. sidebar singleton signals (worker tiles)
       //   2. persist bridge (sessions.db row updates)
       //   3. pendingMerge signal on session_done (triggers DialogConfirm)
