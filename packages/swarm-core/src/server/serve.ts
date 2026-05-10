@@ -51,6 +51,10 @@ function streamSSE(source: AsyncIterable<string>, ac: AbortController): Response
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
+      // Keepalive: prevent idle proxies from killing the connection during the
+      // long claude planner call. .unref() so the timer doesn't keep the Bun
+      // process alive when the user Ctrl+C's the TUI — without this, a leaked
+      // interval in a stalled stream prevents process exit.
       const keepalive = setInterval(() => {
         try {
           controller.enqueue(encoder.encode(": keepalive\n\n"));
@@ -58,15 +62,44 @@ function streamSSE(source: AsyncIterable<string>, ac: AbortController): Response
           // controller may be closed; ignore
         }
       }, 5_000);
+      (keepalive as unknown as { unref?: () => void })?.unref?.();
+
+      // Race the iterator against the abort signal so Esc (which fires
+      // ac.abort() via cancel() below) terminates the stream IMMEDIATELY
+      // even when the conductor is blocked waiting on a hung subprocess.
+      // Without this, `for await (const chunk of source)` only checks abort
+      // at chunk boundaries, so a stuck claude planner call stays open
+      // until the subprocess eventually dies on its own.
+      const iterator = source[Symbol.asyncIterator]();
+      const abortPromise = new Promise<{ done: true; value: undefined }>((resolve) => {
+        if (ac.signal.aborted) {
+          resolve({ done: true, value: undefined });
+          return;
+        }
+        ac.signal.addEventListener(
+          "abort",
+          () => resolve({ done: true, value: undefined }),
+          { once: true }
+        );
+      });
+
       try {
-        for await (const chunk of source) {
-          controller.enqueue(encoder.encode(chunk));
+        while (true) {
+          const next = await Promise.race([iterator.next(), abortPromise]);
+          if (next.done) break;
+          controller.enqueue(encoder.encode(next.value));
         }
         controller.close();
       } catch (err) {
         controller.error(err);
       } finally {
         clearInterval(keepalive);
+        // Best-effort: tell the iterator we're done so it can release resources.
+        try {
+          await iterator.return?.();
+        } catch {
+          // ignore
+        }
       }
     },
     cancel() {

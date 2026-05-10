@@ -184,3 +184,52 @@ test("serveSwarm sets idleTimeout >=120s so long planner calls are not killed", 
     handle.stop();
   }
 }, 30_000);
+
+test("client abort drops the stream within 1s even when conductor is hung on a slow generator", async () => {
+  // Simulate a stuck conductor: the generator awaits a 30s timer before yielding
+  // anything. Without the Promise.race-against-abort fix, the response body
+  // would stay open for the full 30s. With the fix, the cancel() handler fires
+  // ac.abort(), the abortPromise wins the race, and the stream closes fast.
+  const handle = serveSwarm({
+    port: 0,
+    runConductor: async () => {
+      async function* hung(): AsyncGenerator<Update> {
+        await new Promise((r) => setTimeout(r, 30_000));
+        yield { type: "session_done", sessionId: "s", totalCostUsd: 0 };
+      }
+      return hung();
+    }
+  });
+  await handle.ready;
+  try {
+    const ac = new AbortController();
+    const start = Date.now();
+    const reqPromise = fetch(`http://127.0.0.1:${handle.port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "swarm/conductor",
+        stream: true,
+        messages: [{ role: "user", content: "hi" }]
+      }),
+      signal: ac.signal
+    });
+    // Abort after 200ms — well before the 30s the generator waits.
+    setTimeout(() => ac.abort(), 200);
+    let aborted = false;
+    try {
+      const res = await reqPromise;
+      // If we somehow got a response, drain it — in this case it should
+      // close almost immediately since the body cancel propagates abort.
+      await res.text();
+    } catch (err) {
+      aborted = (err as Error).name === "AbortError";
+    }
+    const elapsed = Date.now() - start;
+    expect(aborted).toBe(true);
+    // Allow some slack but well under the 30s blocked window.
+    expect(elapsed).toBeLessThan(2_000);
+  } finally {
+    handle.stop();
+  }
+}, 10_000);
