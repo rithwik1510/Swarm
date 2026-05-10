@@ -1,6 +1,32 @@
 import { createEffect } from "solid-js";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import { openStore, pruneOrphanWorktrees, type ServeHandle } from "@swarm/core";
+
+/**
+ * Read ~/.config/swarm/.env (set by /swarm-config when the user enters their
+ * OpenCode Go key) into process.env so worker subprocesses inherit it. Lines
+ * matching `KEY=value`. Quiet on errors — the file is optional.
+ */
+function loadSwarmEnvFile(): void {
+  try {
+    const path = join(homedir(), ".config", "swarm", ".env");
+    if (!existsSync(path)) return;
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = trimmed.indexOf("=");
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      const value = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
+      if (!process.env[key]) process.env[key] = value;
+    }
+  } catch {
+    // ignore — env file is optional
+  }
+}
 import { SwarmWordmark } from "./swarm-wordmark.tsx";
 import { SidebarWorkers } from "./sidebar-workers.tsx";
 import { startSwarmServer } from "./swarm-server.ts";
@@ -15,6 +41,7 @@ import { showSwarmConfigDialog } from "./swarm-config-dialog.tsx";
 const id = "swarm:opencode-plugin";
 
 const tui: TuiPlugin = async (api) => {
+  loadSwarmEnvFile();
   const repoRoot = api.state.path.directory;
   const swarmHome = `${api.state.path.state}/swarm`;
   const projectName = api.state.vcs?.branch ?? "unknown";

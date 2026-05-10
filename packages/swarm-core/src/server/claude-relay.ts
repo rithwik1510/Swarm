@@ -22,7 +22,12 @@ const DEFAULT_ARGS = [
   "--verbose"
 ];
 
-async function* defaultSpawn(argv: string[]): AsyncIterable<string> {
+/**
+ * Spawn `claude` via Bun.spawn pipe mode and yield decoded text fragments
+ * from stream-json `assistant` events. Exported so the Conductor can fall
+ * back to a chat-only response when the planner returns an empty plan.
+ */
+export async function* spawnClaudeText(argv: string[]): AsyncIterable<string> {
   // Pipe mode: stdin "ignore" + stdout/stderr "pipe" gives us a non-TTY child,
   // which auto-skips both the workspace-trust dialog and the welcome banner.
   const proc = Bun.spawn(["claude", ...argv], {
@@ -85,7 +90,7 @@ export async function* relayClaudeToSSE(
   opts: RelayOptions
 ): AsyncIterable<string> {
   const argv = [...DEFAULT_ARGS, "-p", userTask];
-  const spawn = opts.spawn ?? defaultSpawn;
+  const spawn = opts.spawn ?? spawnClaudeText;
 
   // Open the assistant role.
   yield encodeChunk({

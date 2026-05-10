@@ -9,6 +9,7 @@ import { buildRepoContext } from "./repo-context.ts";
 import { buildContextBrief, buildFrontierOssFeedback, type OssFeedbackEntry } from "../worker/file-edit.ts";
 import { pickNextWorkerSubtask, pickNextFrontierSubtask } from "./dispatch.ts";
 import { applyWorkerPatch, rebaseStagingOnFrontier } from "./staging.ts";
+import { spawnClaudeText } from "../server/claude-relay.ts";
 
 export interface ConductorConfig {
   frontier: FrontierCLI;
@@ -183,6 +184,34 @@ export class Conductor {
       plan.push(...planned);
       push({ type: "plan_ready", plan: [...plan] });
 
+      // Empty-plan fast path: the planner decided no subtasks are warranted
+      // (chat / greeting / question / unclear ask). Without this branch the
+      // dispatch loop terminates immediately and the user sees just the
+      // "Plan: empty" line with no actual reply. Spawn claude as a chat and
+      // stream its response through frontier_msg events, then fall through —
+      // the dispatch loop will see nothing to do and exit, finally cleans up,
+      // and session_done fires naturally.
+      if (plan.length === 0) {
+        // Drain plan_ready first so the header appears before the chat body.
+        while (events.length > 0) yield events.shift()!;
+        try {
+          for await (const text of spawnClaudeText([
+            "--max-turns", "1",
+            "--output-format", "stream-json",
+            "--print",
+            "--verbose",
+            "-p", userTask
+          ])) {
+            if (ac.signal.aborted) break;
+            yield { type: "frontier_msg", chunk: text };
+          }
+        } catch (err) {
+          yield { type: "frontier_msg", chunk: `\n[chat error] ${(err as Error).message}\n` };
+        }
+        // Fall through — dispatch loop exits immediately (no subtasks),
+        // finally runs cleanup, and session_done is yielded.
+      }
+
       rebaseTimer = setInterval(() => {
         if (!set || ac.signal.aborted) return;
         rebaseStagingOnFrontier({ stagingPath: set.staging, frontierBranch: set.frontierBranch, mutex })
@@ -246,7 +275,15 @@ export class Conductor {
       if (inflight.size > 0) await Promise.allSettled([...inflight]);
       while (events.length > 0) yield events.shift()!;
       try { await this.frontier.close(); } catch {}
-      if (set) await removeWorktreeSet(set, this.repoRoot, mutex, { removeStaging: false }).catch(() => {});
+      // Cap worktree removal at 5s — `git worktree remove` can hang
+      // indefinitely on Windows when index locks linger. We'd rather leave
+      // a stale worktree behind than freeze the user's TUI; /swarm-cleanup
+      // can scrub them later.
+      if (set) {
+        const removal = removeWorktreeSet(set, this.repoRoot, mutex, { removeStaging: false }).catch(() => {});
+        const deadline = new Promise<void>((r) => setTimeout(r, 5_000));
+        await Promise.race([removal, deadline]);
+      }
     }
 
     yield { type: "session_done", sessionId, totalCostUsd: totalCost };
