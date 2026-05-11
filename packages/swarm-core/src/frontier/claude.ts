@@ -47,6 +47,14 @@ export class ClaudeFrontier implements FrontierCLI {
         "--max-turns", "1",
         "--output-format", "json",
         "--system-prompt", PLANNER_SYSTEM,
+        // Disable all tools in planner mode. Without this, when the user
+        // task implies file lookup ("check where it is", "find existing
+        // files"), claude tries to use Bash/Read which gets denied in pipe
+        // mode, and the resulting denied tool-call BURNS THE 1 TURN.
+        // Result: 'Reached maximum number of turns (1)' error with no plan.
+        // The repo tree is already provided in PLANNER_USER, which is all
+        // the planner needs.
+        "--tools", "",
         "-p", userPrompt
       ],
       cwd: repoCtx.rootPath,
@@ -57,7 +65,7 @@ export class ClaudeFrontier implements FrontierCLI {
       throw new Error(
         `claude planner exited ${result.exitCode}` +
           (result.timedOut ? " (timeout)" : "") +
-          `: ${tail(result.fullStdout, 400)}`
+          `: ${summarizeStreamJsonFailure(result.fullStdout)}`
       );
     }
 
