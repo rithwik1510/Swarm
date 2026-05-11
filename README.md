@@ -90,6 +90,27 @@ Run `cd packages/swarm-core && bun test` (90 tests). Live smoke: `bun run exampl
 
 The provider config is auto-written to `~/.config/swarm/opencode.json` on first boot. The user picks `swarm/conductor` from OpenCode's model picker (Tab key) and starts using swarm.
 
+## Verifying that swarm works
+
+If you suspect a regression, run the probe aggregator:
+
+```bash
+bun run packages/swarm-plugin/scripts/run-probe-all.ts
+```
+
+It exercises each layer end-to-end:
+
+| Probe | What it proves |
+|---|---|
+| `probe-conductor.ts` | Conductor empty-plan path completes with `session_done` (no infinite loop). |
+| `probe-sse.ts` | The HTTP layer streams `data: [DONE]` so OpenCode unblocks the chat. |
+| `probe-direct-response.ts` | Planner directResponse path (single claude call for non-coding queries). |
+| `probe-orchestration.ts` | Conductor dispatches workers, applies patches, finishes — with a stub worker. |
+| `probe-no-plugin.ts` | OpenCode boots cleanly with `OPENCODE_DISABLE_SWARM_PLUGIN=1` (regression guardrail). |
+| `probe-orchestration-real.ts` | REAL claude planner + REAL OpenCode Go worker → real patch. Skipped if `OPENCODE_GO_API_KEY` is unset. |
+
+A single failed probe means a real regression. Run the failing probe alone for the focused output, then look at recent commits.
+
 ## Dev loop
 
 To run Swarm in development:
