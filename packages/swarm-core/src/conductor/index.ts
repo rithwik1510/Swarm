@@ -180,46 +180,52 @@ export class Conductor {
       set = await createWorktreeSet({ repoRoot: this.repoRoot, swarmHome: this.swarmHome, sessionId, mutex });
 
       const ctx = await buildRepoContext(set.frontier);
-      const planned = await this.frontier.plan(userTask, ctx);
-      plan.push(...planned);
+      const planResult = await this.frontier.plan(userTask, ctx);
+      plan.push(...planResult.subtasks);
       push({ type: "plan_ready", plan: [...plan] });
 
       // Empty-plan fast path: the planner decided no subtasks are warranted
-      // (chat / greeting / question / unclear ask). Without this branch the
-      // dispatch loop terminates immediately and the user sees just the
-      // "Plan: empty" line with no actual reply. Spawn claude as a chat with
-      // explicit cwd, abort-on-Esc, and a 60s timeout, and stream its
-      // response through frontier_msg. After it finishes, fall through — the
-      // dispatch loop exits immediately (no subtasks), finally cleans up,
-      // and session_done is yielded.
+      // (chat / greeting / question / unclear ask). The planner ALREADY
+      // produced an answer for these cases — claude/codex saw the user's
+      // input, decided it wasn't a coding task, and answered conversationally.
+      // We use that answer directly via planResult.directResponse, which
+      // avoids a second claude call entirely (was previously taking 10-30s
+      // extra) and avoids the "Asking Claude CLI…" intermediate state.
+      //
+      // Only fall back to a fresh claude spawn if the planner returned
+      // neither subtasks nor a direct response (defensive — shouldn't happen
+      // with the current adapters, but keeps the contract honest).
       if (plan.length === 0) {
-        // Drain plan_ready first so the header appears before the chat body.
+        // Drain plan_ready first so the header appears before the body.
         while (events.length > 0) yield events.shift()!;
-        // Visible "something is happening" feedback so the user doesn't think
-        // the TUI is frozen during the (1-30s) claude latency.
-        yield { type: "frontier_msg", chunk: "\n💬 Asking Claude CLI…\n\n" };
-        try {
-          let yielded = false;
-          for await (const text of spawnClaudeText(
-            [
-              "--model", "sonnet",
-              "--max-turns", "1",
-              "--output-format", "stream-json",
-              "--print",
-              "--verbose",
-              "-p", userTask
-            ],
-            { cwd: this.repoRoot, signal: ac.signal, timeoutMs: 60_000 }
-          )) {
-            if (ac.signal.aborted) break;
-            yielded = true;
-            yield { type: "frontier_msg", chunk: text };
+        if (planResult.directResponse && planResult.directResponse.trim().length > 0) {
+          yield { type: "frontier_msg", chunk: planResult.directResponse };
+        } else {
+          // Fallback: planner returned neither subtasks nor an answer.
+          yield { type: "frontier_msg", chunk: "\n💬 Asking Claude CLI…\n\n" };
+          try {
+            let yielded = false;
+            for await (const text of spawnClaudeText(
+              [
+                "--model", "sonnet",
+                "--max-turns", "1",
+                "--output-format", "stream-json",
+                "--print",
+                "--verbose",
+                "-p", userTask
+              ],
+              { cwd: this.repoRoot, signal: ac.signal, timeoutMs: 60_000 }
+            )) {
+              if (ac.signal.aborted) break;
+              yielded = true;
+              yield { type: "frontier_msg", chunk: text };
+            }
+            if (!yielded && !ac.signal.aborted) {
+              yield { type: "frontier_msg", chunk: "(claude returned no output)\n" };
+            }
+          } catch (err) {
+            yield { type: "frontier_msg", chunk: `\n[chat error] ${(err as Error).message}\n` };
           }
-          if (!yielded && !ac.signal.aborted) {
-            yield { type: "frontier_msg", chunk: "(claude returned no output)\n" };
-          }
-        } catch (err) {
-          yield { type: "frontier_msg", chunk: `\n[chat error] ${(err as Error).message}\n` };
         }
         // Fall through — dispatch loop exits immediately (no subtasks),
         // finally runs cleanup, and session_done is yielded.

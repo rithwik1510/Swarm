@@ -23,7 +23,7 @@ async function makeRepo(): Promise<string> {
 // close() pushes "__closed__" so tests can verify it was called.
 function stubFrontier(plan: Subtask[], capture?: { extras: string[] }): FrontierCLI {
   return {
-    plan: async (_u: string, _c: RepoContext) => plan,
+    plan: async (_u: string, _c: RepoContext) => ({ subtasks: plan }),
     execute: async (s: Subtask, wp: string, extraContext?: string): Promise<Patch> => {
       if (capture) capture.extras.push(extraContext ?? "");
       const file = join(wp, `frontier-${s.id}.txt`);
@@ -223,7 +223,7 @@ test("Conductor: frontier_model_locked is emitted when frontier invokes onEvent 
   const home = mkdtempSync(join(tmpdir(), "home-"));
   const plan: Subtask[] = [{ id:"t1", desc:"hard task", complexity:"hard", fileSet:["a"], dependsOn:[] }];
   const lockingFrontier: FrontierCLI = {
-    plan: async () => plan,
+    plan: async () => ({ subtasks: plan }),
     execute: async (s: Subtask, wp: string, _ctx?: string, onEvent?: (e: FrontierExecEvent) => void): Promise<Patch> => {
       if (onEvent) onEvent({ type: "model_locked", cli: "claude", model: "sonnet" });
       const file = join(wp, `f-${s.id}.txt`);
@@ -281,7 +281,7 @@ test("Conductor: frontier progress chunk is relayed as frontier_msg Update", asy
   const home = mkdtempSync(join(tmpdir(), "home-"));
   const plan: Subtask[] = [{ id:"t1", desc:"hard task", complexity:"hard", fileSet:["a"], dependsOn:[] }];
   const streamingFrontier: FrontierCLI = {
-    plan: async () => plan,
+    plan: async () => ({ subtasks: plan }),
     execute: async (s: Subtask, wp: string, _ctx?: string, onEvent?: (e: FrontierExecEvent) => void): Promise<Patch> => {
       if (onEvent) onEvent({ type: "progress", chunk: "thinking...\n" });
       if (onEvent) onEvent({ type: "progress", chunk: "writing...\n" });

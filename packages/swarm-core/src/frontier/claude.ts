@@ -1,5 +1,5 @@
 import type { Subtask, RepoContext, Patch, FrontierEvent, FrontierExecEvent } from "./types.ts";
-import type { FrontierCLI } from "./index.ts";
+import type { FrontierCLI, PlanResult } from "./index.ts";
 import { runProc, extractLastJsonObject, extractFencedJson } from "../proc/index.ts";
 import { PLANNER_SYSTEM, EXECUTOR_SYSTEM, buildPlannerUser } from "./prompts.ts";
 import { gitRun } from "../git/wrapper.ts";
@@ -37,7 +37,7 @@ export class ClaudeFrontier implements FrontierCLI {
     };
   }
 
-  async plan(userTask: string, repoCtx: RepoContext): Promise<Subtask[]> {
+  async plan(userTask: string, repoCtx: RepoContext): Promise<PlanResult> {
     const userPrompt = buildPlannerUser({ userTask, repoTree: repoCtx.tree });
 
     const result = await runProc({
@@ -71,12 +71,16 @@ export class ClaudeFrontier implements FrontierCLI {
     }
     const resultText = typeof env.result === "string" ? env.result : "";
 
+    // If the planner produced a swarm-plan fence, parse it as subtasks.
+    // Otherwise — the user asked a non-coding question and claude answered
+    // conversationally — return the answer as directResponse so the
+    // Conductor can stream it back without a second claude call.
     const blocks = extractFencedJson(resultText, "swarm-plan");
     const first = blocks[0];
-    if (!Array.isArray(first)) {
-      throw new Error(`claude planner: no swarm-plan fence found in result. result=${tail(resultText, 400)}`);
+    if (Array.isArray(first)) {
+      return { subtasks: first as Subtask[] };
     }
-    return first as Subtask[];
+    return { subtasks: [], directResponse: resultText };
   }
 
   async execute(
