@@ -96,6 +96,17 @@ export async function activateSwarm(args: ActivateArgs): Promise<void> {
 
   api.ui.toast({
     variant: "success",
-    message: "Swarm activated. Your next prompt will run frontier + workers. /swarm-exit to switch back."
+    message: "Swarm activated. /swarm-exit to switch back.",
+    duration: 4_000
+  });
+  // Scroll keybindings aren't surfaced anywhere obvious in the OpenCode help
+  // bar, and a swarm run produces 100s of lines of streamed planner +
+  // executor output that overflow the chat viewport — without scroll the
+  // user can't review what claude actually wrote. Toast the keys once on
+  // activation so they're discoverable.
+  api.ui.toast({
+    variant: "info",
+    message: "Tip: PageUp/PageDown to scroll chat history. Home/End jump to first/last message.",
+    duration: 8_000
   });
 }

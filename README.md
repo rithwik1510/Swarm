@@ -26,10 +26,26 @@ In OpenCode (the swarm TUI):
 |---|---|
 | `/swarm` | Activate swarm orchestration: frontier + workers. Preflights worker backend first. |
 | `/swarm-exit` | Deactivate swarm; revert active model to Claude CLI. |
+| `/swarm-config` | Pick frontier (claude/codex) and worker backend (OpenCode Go / Ollama). For OpenCode Go, fetches the live model list and lets you pick the worker model. |
 | `/swarm-cleanup` | Remove orphaned worktrees from crashed sessions. |
 | `/models` (Tab) | Pick `Claude CLI` for raw passthrough chat, or `swarm` for orchestration (or use `/swarm` to switch). |
 
 Typical flow: pick `Claude CLI` from `/models`, chat normally. Mid-conversation, type `/swarm` to upgrade to orchestrated mode — your next prompt runs frontier + workers, and the bottom-right model badge changes to read `swarm`. `/swarm-exit` returns to claude-cli passthrough.
+
+### Scrolling chat history
+
+A swarm run streams hundreds of lines (planner output + executor progress + worker output) that often overflow the visible chat. OpenCode has built-in keybindings:
+
+| Action | Key |
+|---|---|
+| Page up | **PageUp** (also `Ctrl+Alt+B`) |
+| Page down | **PageDown** (also `Ctrl+Alt+F`) |
+| Half page up / down | `Ctrl+Alt+U` / `Ctrl+Alt+D` |
+| Line up / down | `Ctrl+Alt+Y` / `Ctrl+Alt+E` |
+| Jump to first message | **Ctrl+G** or **Home** |
+| Jump to last message (newest) | **Ctrl+Alt+G** or **End** |
+
+These work whether a turn is streaming or idle.
 
 ## Config
 
