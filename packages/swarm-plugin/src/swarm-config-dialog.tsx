@@ -201,10 +201,130 @@ function showWorkerStep(
           return;
         }
 
-        finishConfig(api, swarmHome, current, frontierChoice, workerChoice, onDone);
+        // For OpenCode Go, fetch the live model list and let the user pick
+        // which model the workers should use. Skip the picker for ollama
+        // (qwen3-coder is auto-selected) and auto.
+        if (workerChoice === "opencode_go") {
+          showModelPickerStep(api, swarmHome, current, frontierChoice, workerChoice, onDone);
+          return;
+        }
+
+        finishConfig(api, swarmHome, current, frontierChoice, workerChoice, undefined, onDone);
       }
     })
   );
+}
+
+/**
+ * Fetch the live OpenCode Go /v1/models list, filter to worker-grade ids
+ * (the cheap-fast tier — frontier-class models like claude-opus, gpt-5.5,
+ * gemini-3.1-pro would burn budget on subtasks), and present a DialogSelect
+ * so the user picks which model their workers actually use.
+ */
+async function fetchOpenCodeGoModels(baseURL: string, apiKey: string): Promise<string[]> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 5_000);
+  try {
+    const res = await fetch(`${baseURL.replace(/\/$/, "")}/models`, {
+      headers: { authorization: `Bearer ${apiKey}` },
+      signal: ctrl.signal
+    });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { data?: Array<{ id: string }> };
+    return Array.isArray(body.data) ? body.data.map((m) => m.id).filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/**
+ * Heuristic split: workers handle cheap subtasks, frontier-class models
+ * burn budget. The frontier (claude-cli or codex-cli) handles the hard
+ * subtasks separately, so we don't need the user picking opus / sonnet
+ * here. Recommend the small/cheap/free families.
+ */
+function categorizeModelId(id: string): { tier: "free" | "worker" | "frontier" | "other"; description: string } {
+  if (id === "big-pickle" || id.endsWith("-free")) return { tier: "free", description: "Free tier" };
+  if (/^(glm|kimi|minimax|qwen|gpt-5(\.[0-9])?-(nano|mini)|gpt-5-nano)/i.test(id)) {
+    return { tier: "worker", description: "Worker-grade (cheap, fast)" };
+  }
+  if (/^(claude-(opus|sonnet|haiku)|gemini-3|gpt-5(\.[0-9]+)?-(pro|codex)|gpt-5\.[0-9]+$|gpt-5$)/i.test(id)) {
+    return { tier: "frontier", description: "Frontier-class (expensive — overkill for workers)" };
+  }
+  return { tier: "other", description: "" };
+}
+
+function showModelPickerStep(
+  api: TuiPluginApi,
+  swarmHome: string,
+  current: SwarmConfig,
+  frontierChoice: FrontierChoice,
+  workerChoice: WorkerChoice,
+  onDone?: (saved: SwarmConfig | null) => void
+): void {
+  // Show a "loading…" dialog while we fetch.
+  api.ui.dialog.replace(() =>
+    api.ui.DialogConfirm({
+      title: "Loading OpenCode Go model list…",
+      message: "Fetching available worker models from opencode.ai/zen/v1/models.",
+      onConfirm() { api.ui.dialog.clear(); onDone?.(null); },
+      onCancel() { api.ui.dialog.clear(); onDone?.(null); }
+    })
+  );
+
+  void (async () => {
+    const apiKey = process.env.OPENCODE_GO_API_KEY ?? "";
+    const ids = await fetchOpenCodeGoModels(current.workers.openCodeGoBaseUrl, apiKey);
+    if (ids.length === 0) {
+      api.ui.dialog.clear();
+      api.ui.toast({
+        variant: "warning",
+        message: "Could not fetch OpenCode Go model list — keeping current defaults.",
+        duration: 6_000
+      });
+      finishConfig(api, swarmHome, current, frontierChoice, workerChoice, undefined, onDone);
+      return;
+    }
+
+    // Sort: free first, then worker, then everything else, then frontier last.
+    const tierRank = { free: 0, worker: 1, other: 2, frontier: 3 } as const;
+    const sorted = [...ids].sort((a, b) => {
+      const ra = tierRank[categorizeModelId(a).tier];
+      const rb = tierRank[categorizeModelId(b).tier];
+      return ra - rb || a.localeCompare(b);
+    });
+
+    api.ui.dialog.replace(() =>
+      api.ui.DialogSelect<string>({
+        title: "Swarm — pick worker model (OpenCode Go)",
+        placeholder: "Cheap models recommended; frontier-class is overkill for workers",
+        current: current.workers.modelPriority[0],
+        options: sorted.map((id) => {
+          const { tier, description } = categorizeModelId(id);
+          return {
+            title: id,
+            value: id,
+            description,
+            category:
+              tier === "free" ? "Free tier" :
+              tier === "worker" ? "Worker-grade" :
+              tier === "frontier" ? "Frontier (expensive)" :
+              "Other"
+          };
+        }),
+        onSelect(picked) {
+          if (!picked) {
+            api.ui.dialog.clear();
+            onDone?.(null);
+            return;
+          }
+          finishConfig(api, swarmHome, current, frontierChoice, workerChoice, picked.value, onDone);
+        }
+      })
+    );
+  })();
 }
 
 function showApiKeyPrompt(
@@ -233,7 +353,12 @@ function showApiKeyPrompt(
           message: `API key saved to ${path}. Restart bun dev to make sure all worker subprocesses pick it up.`,
           duration: 6_000
         });
-        finishConfig(api, swarmHome, current, frontierChoice, workerChoice, onDone);
+        // Now that the key is set, the model picker can fetch /v1/models.
+        if (workerChoice === "opencode_go") {
+          showModelPickerStep(api, swarmHome, current, frontierChoice, workerChoice, onDone);
+        } else {
+          finishConfig(api, swarmHome, current, frontierChoice, workerChoice, undefined, onDone);
+        }
       },
       onCancel() {
         api.ui.dialog.clear();
@@ -249,11 +374,20 @@ async function finishConfig(
   current: SwarmConfig,
   frontierChoice: FrontierChoice,
   workerChoice: WorkerChoice,
+  pickedModelId: string | undefined,
   onDone?: (saved: SwarmConfig | null) => void
 ): Promise<void> {
+  // If the user picked a specific OpenCode Go model, put it FIRST in the
+  // priority list so workers actually use it. Keep the existing fallbacks
+  // below in case the picked model is temporarily unavailable.
+  let modelPriority = current.workers.modelPriority;
+  if (pickedModelId) {
+    const filtered = modelPriority.filter((id) => id !== pickedModelId);
+    modelPriority = [pickedModelId, ...filtered];
+  }
   const next: SwarmConfig = {
     frontier: { ...current.frontier, cli: frontierChoice },
-    workers: { ...current.workers, defaultBackend: workerChoice }
+    workers: { ...current.workers, defaultBackend: workerChoice, modelPriority }
   };
   await saveConfig(swarmHome, next);
 

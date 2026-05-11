@@ -40,16 +40,48 @@ function configPath(swarmHome: string): string {
   return join(swarmHome, "config.json");
 }
 
+/**
+ * IDs known to have been the default at some point but no longer valid on
+ * OpenCode Go. If any of these appear in a user's saved modelPriority we
+ * assume the user never picked a model themselves and replace the list with
+ * the current default. Saves users from having to nuke ~/.local/state/swarm/
+ * by hand after a model-id change.
+ */
+const STALE_WORKER_MODEL_IDS = new Set(["minimax-m2.7-free", "kimi-k2.5", "glm-5"]);
+
+function migrateLegacyConfig(cfg: SwarmConfig): SwarmConfig {
+  const priority = cfg.workers.modelPriority;
+  const hasStale = priority.length === 0 || priority.some((id) => STALE_WORKER_MODEL_IDS.has(id));
+  if (!hasStale) return cfg;
+  return {
+    ...cfg,
+    workers: { ...cfg.workers, modelPriority: defaultConfig().workers.modelPriority }
+  };
+}
+
 export async function loadConfig(swarmHome: string): Promise<SwarmConfig> {
   const p = configPath(swarmHome);
   if (!existsSync(p)) return defaultConfig();
+  let cfg: SwarmConfig;
   try {
     const raw = readFileSync(p, "utf8");
     const parsed = JSON.parse(raw) as Partial<SwarmConfig>;
-    return mergeWithDefaults(parsed);
+    cfg = mergeWithDefaults(parsed);
   } catch {
     return defaultConfig();
   }
+  const migrated = migrateLegacyConfig(cfg);
+  // If migration changed something, persist the rewrite so subsequent loads
+  // are stable and the file on disk reflects current truth.
+  if (migrated !== cfg) {
+    try {
+      writeFileSync(p, JSON.stringify(migrated, null, 2));
+    } catch {
+      // Best-effort. If we can't write, the in-memory value is still fixed
+      // and the next save (from /swarm-config) will overwrite anyway.
+    }
+  }
+  return migrated;
 }
 
 export async function saveConfig(swarmHome: string, cfg: Partial<SwarmConfig>): Promise<void> {
