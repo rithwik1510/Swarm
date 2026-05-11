@@ -100,22 +100,56 @@ Files in scope: ${subtask.fileSet.join(", ")}
 When the change is complete, print [DONE] on its own line.`;
     const instruction = extraContext ? `${extraContext}\n\n${baseInstruction}` : baseInstruction;
 
+    // Use stream-json so we can parse incremental events and forward ONLY
+    // the assistant's natural-language text fragments to the user. The
+    // previous --output-format=json dumped claude's entire envelope
+    // (cache stats, modelUsage, permission_denials with full tool inputs
+    // including any HTML/code claude tried to write directly) byte-by-byte
+    // into the chat via the onData hook — a wall of raw JSON.
+    let lineBuf = "";
+    const onJsonLine = (line: string) => {
+      if (!line) return;
+      try {
+        const obj = JSON.parse(line);
+        if (obj.type === "assistant" && obj.message?.content) {
+          for (const part of obj.message.content) {
+            if (part.type === "text" && typeof part.text === "string" && onEvent) {
+              onEvent({ type: "progress", chunk: part.text });
+            }
+          }
+        }
+      } catch {
+        // skip malformed json lines
+      }
+    };
     const result = await runProc({
       cmd: this.opts.bin,
       args: [
         "--model", this.opts.model,
         "--permission-mode", "acceptEdits",
         "--max-turns", "8",
-        "--output-format", "json",
+        "--output-format", "stream-json",
+        "--print",
+        "--verbose",  // stream-json requires --verbose
         "--system-prompt", EXECUTOR_SYSTEM,
         "-p", instruction
       ],
       cwd: worktreePath,
       timeoutMs: this.opts.executorTimeoutMs,
       onData: (clean) => {
-        if (onEvent && clean.length > 0) onEvent({ type: "progress", chunk: clean });
+        // Buffer until newline; parse line-at-a-time. claude emits one
+        // top-level JSON object per line in stream-json mode.
+        lineBuf += clean;
+        let idx;
+        while ((idx = lineBuf.indexOf("\n")) >= 0) {
+          const line = lineBuf.slice(0, idx).trim();
+          lineBuf = lineBuf.slice(idx + 1);
+          onJsonLine(line);
+        }
       }
     });
+    // Drain any trailing partial line.
+    if (lineBuf.trim()) onJsonLine(lineBuf.trim());
 
     if (result.exitCode !== 0) {
       throw new Error(

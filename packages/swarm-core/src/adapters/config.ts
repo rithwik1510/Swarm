@@ -25,7 +25,12 @@ export function defaultConfig(): SwarmConfig {
     frontier: { cli: "auto", claudeModel: "sonnet", codexModel: "" },
     workers: {
       defaultBackend: "auto",
-      modelPriority: ["minimax-m2.7-free", "kimi-k2.5", "glm-5"],
+      // Verified against https://opencode.ai/zen/v1/models on 2026-05-07.
+      // Ordered: free tier first, then strong-code paid workers.
+      // The previous default ("minimax-m2.7-free") returned 401 with
+      // "Model minimax-m2.7-free not supported" because the -free suffix
+      // is not a real id on OpenCode Go.
+      modelPriority: ["big-pickle", "qwen3.6-plus", "glm-5.1", "kimi-k2.6"],
       openCodeGoBaseUrl: "https://opencode.ai/zen/v1"
     }
   };

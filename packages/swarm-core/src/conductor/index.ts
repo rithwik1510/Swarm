@@ -50,6 +50,11 @@ export class Conductor {
     const plan: Subtask[] = [];
     const completed = new Set<string>();
     const running = new Set<string>();
+    // Subtasks that have permanently failed (worker AND frontier both errored).
+    // Without this set, a frontier subtask that throws on every dispatch would
+    // be picked up forever by pickNextFrontierSubtask in a 100-events-per-second
+    // loop. Mark-and-skip terminates the dispatch loop cleanly.
+    const failed = new Set<string>();
     const ossFeedbackQueue: OssFeedbackEntry[] = [];
     const events: Update[] = [];
     const inflight = new Set<Promise<void>>();
@@ -168,6 +173,10 @@ export class Conductor {
         push({ type: "frontier_done", subtaskId: fsub.id, patchPath: patch.patchPath });
       } catch (err) {
         push({ type: "worker_failed", workerId: `frontier-${fsub.id}`, error: (err as Error).message });
+        // Permanently fail the subtask. Without this, the dispatch loop
+        // re-picks the same hard subtask immediately and re-throws, looping
+        // hundreds of times per second.
+        failed.add(fsub.id);
       } finally {
         running.delete(fsub.id);
         frontierBusy = false;
@@ -245,7 +254,7 @@ export class Conductor {
 
         // Try to dispatch one OSS worker.
         if (!workerBusy) {
-          const sub = pickNextWorkerSubtask(plan, completed, running, router);
+          const sub = pickNextWorkerSubtask(plan, completed, running, router, failed);
           if (sub) {
             workerBusy = true;
             track(runWorker(sub));
@@ -254,7 +263,7 @@ export class Conductor {
 
         // Try to dispatch one Frontier executor (runs concurrent with OSS worker).
         if (!frontierBusy) {
-          const fsub = pickNextFrontierSubtask(plan, completed, running);
+          const fsub = pickNextFrontierSubtask(plan, completed, running, failed);
           if (fsub) {
             frontierBusy = true;
             track(runFrontier(fsub));
@@ -263,8 +272,8 @@ export class Conductor {
 
         // Termination: nothing in-flight, no queued events, nothing left to dispatch.
         if (inflight.size === 0 && events.length === 0) {
-          const moreW = pickNextWorkerSubtask(plan, completed, running, router);
-          const moreF = pickNextFrontierSubtask(plan, completed, running);
+          const moreW = pickNextWorkerSubtask(plan, completed, running, router, failed);
+          const moreF = pickNextFrontierSubtask(plan, completed, running, failed);
           if (!moreW && !moreF) break;
         }
 
