@@ -155,7 +155,7 @@ When the change is complete, print [DONE] on its own line.`;
       throw new Error(
         `claude executor exited ${result.exitCode}` +
           (result.timedOut ? " (timeout)" : "") +
-          `: ${tail(result.fullStdout, 400)}`
+          `: ${summarizeStreamJsonFailure(result.fullStdout)}`
       );
     }
 
@@ -208,4 +208,47 @@ export async function commitWorktreeChanges(worktreePath: string, message: strin
 
 function tail(s: string, n: number): string {
   return s.length <= n ? s : "..." + s.slice(-n);
+}
+
+/**
+ * Extract a human-friendly failure reason from claude's stream-json stdout.
+ * Looks for the last `result` event (which carries the terminal state) and
+ * pulls out the meaningful fields. Falls back to a short text tail if no
+ * structured event is found.
+ *
+ * Without this, executor failures dumped 400 chars of escaped JSON metadata
+ * (cache stats, modelUsage, full tool inputs) into the chat — visible in the
+ * snake-game test where a max-turns failure produced a wall of unreadable
+ * \\n-encoded HTML and JSON fields.
+ */
+function summarizeStreamJsonFailure(stdout: string): string {
+  // Walk lines from the end backward, parse first valid {result, error_x}
+  // that has a terminal state.
+  const lines = stdout.trim().split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line.startsWith("{") || !line.endsWith("}")) continue;
+    let obj: Record<string, unknown>;
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (obj.type !== "result") continue;
+    const reason = typeof obj.terminal_reason === "string" ? obj.terminal_reason : null;
+    const errors = typeof obj.errors === "string" ? obj.errors : null;
+    const subtype = typeof obj.subtype === "string" ? obj.subtype : null;
+    const numTurns = typeof obj.num_turns === "number" ? obj.num_turns : null;
+
+    if (reason === "max_turns") {
+      return `claude hit max_turns (${numTurns ?? "?"}/8) before completing. Try a smaller subtask, or split the work.`;
+    }
+    if (errors) return errors.slice(0, 200);
+    if (subtype && subtype !== "success") return `terminated: ${subtype}${reason ? ` (${reason})` : ""}`;
+    if (reason) return `terminated: ${reason}`;
+  }
+  // No structured terminal event — fall back to the old tail behavior, but
+  // shorter and with newlines normalized so it doesn't blow up the chat.
+  const t = tail(stdout, 200).replace(/\s+/g, " ").trim();
+  return t || "(no output)";
 }
