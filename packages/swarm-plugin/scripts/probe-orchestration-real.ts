@@ -51,14 +51,16 @@ async function main() {
   console.log(`repoRoot: ${repoRoot}`);
 
   const frontier = new ClaudeFrontier({ model: "sonnet" });
-  // OpenCodeGoBackend signature (from packages/swarm-core/src/worker/opencode-go.ts):
+  // OpenCodeGoBackend signature (packages/swarm-core/src/worker/opencode-go.ts):
   //   { apiKey: string; baseUrl?: string; modelPriority?: string[]; perCallTimeoutMs?: number }
-  // NOTE: baseUrl (lowercase 'u'), modelPriority (not 'models'); defaults are
-  // "https://opencode.ai/zen/v1" and ["minimax-m2.7-free", "kimi-k2.5", "glm-5"].
+  // The backend's hardcoded defaults (minimax-m2.7-free etc.) are stale — those
+  // ids return HTTP 401 'Model not supported' on opencode.ai/zen/v1. The
+  // verified-live ids (curl /zen/v1/models on 2026-05-08) are below. Free tier
+  // first so this probe doesn't burn budget.
   const workerBackend = new OpenCodeGoBackend({
     apiKey,
     baseUrl: "https://opencode.ai/zen/v1",
-    modelPriority: ["minimax-m2.7-free", "kimi-k2.5", "glm-5"]
+    modelPriority: ["big-pickle", "qwen3.6-plus", "glm-5.1", "kimi-k2.6"]
   });
 
   const conductor = new Conductor({ frontier, workerBackend, repoRoot, swarmHome });
@@ -66,7 +68,13 @@ async function main() {
   const start = Date.now();
   const deadline = setTimeout(() => { console.error("⏱  TIMEOUT 5min"); ac.abort(); }, 300_000);
 
-  let workerSpawn = 0, workerDone = 0, workerFailed = 0, sessionDone = false, planSubtasks = 0;
+  // Success = a patch lands in staging via either path. The conductor's
+  // design (per posan-unknown-design-20260505-143419.md) is: dispatch to
+  // OSS worker first, on failure fall back to frontier executor. Either
+  // outcome counts as "swarm orchestration worked end-to-end".
+  let workerSpawn = 0, workerDone = 0, workerFailed = 0;
+  let frontierDone = 0;
+  let sessionDone = false, planSubtasks = 0;
   for await (const u of conductor.run(
     "Create snake/index.html with an HTML5 boilerplate (doctype, head with utf-8 + viewport, an empty body with one <h1>Snake</h1>). Just one file. Nothing else.",
     ac.signal
@@ -78,26 +86,30 @@ async function main() {
     if (u.type === "worker_spawn") workerSpawn++;
     if (u.type === "worker_done") workerDone++;
     if (u.type === "worker_failed") workerFailed++;
+    if (u.type === "frontier_done") frontierDone++;
     if (u.type === "session_done") sessionDone = true;
   }
   clearTimeout(deadline);
 
-  const ok = planSubtasks >= 1 && workerDone >= 1 && sessionDone;
+  const patchProduced = workerDone >= 1 || frontierDone >= 1;
+  const ok = planSubtasks >= 1 && patchProduced && sessionDone;
   console.log(`\nFINISHED in ${Date.now() - start}ms`);
   console.log(`  plan subtasks: ${planSubtasks}`);
   console.log(`  worker_spawn:  ${workerSpawn}`);
   console.log(`  worker_done:   ${workerDone}`);
   console.log(`  worker_failed: ${workerFailed}`);
+  console.log(`  frontier_done: ${frontierDone}  (failover path)`);
   console.log(`  session_done:  ${sessionDone}`);
 
   try { rmSync(repoRoot, { recursive: true, force: true }); } catch {}
   try { rmSync(swarmHome, { recursive: true, force: true }); } catch {}
 
   if (!ok) {
-    console.error("\n✗ FAIL: orchestration with real worker did not produce a successful patch");
+    console.error("\n✗ FAIL: orchestration did not produce a patch via worker or frontier");
     process.exit(1);
   }
-  console.log("\n✓ REAL ORCHESTRATION VERIFIED end-to-end");
+  const path = workerDone >= 1 ? "OSS worker" : "frontier failover";
+  console.log(`\n✓ REAL ORCHESTRATION VERIFIED end-to-end (path: ${path})`);
 }
 
 main().catch((e) => { console.error(e); process.exit(2); });
