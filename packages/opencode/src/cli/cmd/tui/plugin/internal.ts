@@ -28,5 +28,8 @@ export const INTERNAL_TUI_PLUGINS: InternalTuiPlugin[] = [
   SidebarFooter,
   PluginManager,
   ...(Flag.OPENCODE_EXPERIMENTAL_EVENT_SYSTEM ? [SessionV2Debug] : []),
-  SwarmPlugin,
+  // OPENCODE_DISABLE_SWARM_PLUGIN=1 boots without the swarm plugin —
+  // used by scripts/probe-no-plugin.ts as a regression guardrail and by
+  // bisect runs when chasing fork-vs-vanilla behavior differences.
+  ...(process.env.OPENCODE_DISABLE_SWARM_PLUGIN ? [] : [SwarmPlugin]),
 ]
