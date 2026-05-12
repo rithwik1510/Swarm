@@ -314,6 +314,12 @@ export class Conductor {
       }
     }
 
-    yield { type: "session_done", sessionId, totalCostUsd: totalCost };
+    yield {
+      type: "session_done",
+      sessionId,
+      totalCostUsd: totalCost,
+      completedSubtaskIds: [...completed],
+      failedSubtaskIds: [...failed]
+    };
   }
 }

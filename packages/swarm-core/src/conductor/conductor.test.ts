@@ -305,3 +305,35 @@ test("Conductor: frontier progress chunk is relayed as frontier_msg Update", asy
   if (msgs[0].type === "frontier_msg") expect(msgs[0].chunk).toBe("thinking...\n");
   if (msgs[1].type === "frontier_msg") expect(msgs[1].chunk).toBe("writing...\n");
 }, 30_000);
+
+test("Conductor: session_done carries completed and failed subtask IDs", async () => {
+  // Mix of one easy (worker succeeds) + one hard (frontier throws). Expected:
+  // session_done.completedSubtaskIds=["easy-1"], failedSubtaskIds=["hard-1"].
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [
+    { id:"easy-1", desc:"easy thing", complexity:"easy", fileSet:["a.ts"], dependsOn:[] },
+    { id:"hard-1", desc:"hard thing", complexity:"hard", fileSet:["b.ts"], dependsOn:[] }
+  ];
+  const throwingFrontier: FrontierCLI = {
+    plan: async () => ({ subtasks: plan }),
+    execute: async (): Promise<Patch> => { throw new Error("simulated frontier failure"); },
+    stream: async function* (): AsyncIterable<FrontierEvent> { yield { type: "turn_end" }; },
+    close: async () => {}
+  };
+  const conductor = new Conductor({
+    frontier: throwingFrontier,
+    workerBackend: makeStubWorker(),
+    repoRoot: repo,
+    swarmHome: home,
+    rebaseIntervalMs: 60_000
+  });
+  const events: Update[] = [];
+  for await (const u of conductor.run("x", new AbortController().signal)) events.push(u);
+  const last = events[events.length - 1];
+  expect(last.type).toBe("session_done");
+  if (last.type === "session_done") {
+    expect(last.completedSubtaskIds).toEqual(["easy-1"]);
+    expect(last.failedSubtaskIds).toEqual(["hard-1"]);
+  }
+}, 30_000);
