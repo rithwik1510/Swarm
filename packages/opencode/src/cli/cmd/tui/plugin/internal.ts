@@ -9,7 +9,10 @@ import SidebarFooter from "../feature-plugins/sidebar/footer"
 import PluginManager from "../feature-plugins/system/plugins"
 import SessionV2Debug from "../feature-plugins/system/session-v2"
 import SwarmPlugin from "@swarm/opencode-plugin"
-import { removeSwarmProviderFromConfig } from "@swarm/opencode-plugin/swarm-config-bootstrap"
+import {
+  ensureSwarmProviderInConfig,
+  removeSwarmProviderFromConfig,
+} from "@swarm/opencode-plugin/swarm-config-bootstrap"
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui"
 import { Flag } from "@opencode-ai/core/flag/flag"
 
@@ -18,23 +21,45 @@ export type InternalTuiPlugin = TuiPluginModule & {
   tui: TuiPlugin
 }
 
-// Symmetric self-heal for the disabled-via-env path. When the swarm plugin is
-// loaded, its index.tsx ensures opencode.json reflects the running server (or
-// strips the entry on bind failure). When the plugin is DISABLED via the env
-// flag, neither codepath runs — but a stale opencode.json from a previous
-// plugin-on boot still routes `swarm/conductor` at 127.0.0.1:7777, where
-// nothing is listening. OpenCode then dispatches every chat to a phantom URL
-// and the user sees an unbreakable "Cannot connect to API" retry loop.
+// The swarm plugin's HTTP server hardcodes port 7777. Keeping the literal
+// here too is a small ergonomic loss for a meaningful gain — see the
+// pre-seed comment below. If we ever make the port dynamic, both call sites
+// move to a shared constant.
+const SWARM_DEFAULT_PORT = 7777
+
+// Module-eval side effects that align opencode.json with the plugin's
+// runtime state BEFORE OpenCode's TUI mounts. OpenCode reads the provider
+// list from ~/.config/swarm/opencode.json exactly once at TUI startup; any
+// later write (including the plugin's tui() init) is invisible until the
+// next boot. The chicken-and-egg this used to create — first bun dev after
+// a `rm opencode.json` would always show "Swarm activation failed: loaded
+// providers do not include 'swarm'", forcing a second restart — is fixed
+// by doing the work HERE, where it runs strictly before that read pass.
 //
-// Run the cleanup at module-eval time (before TUI mount) so OpenCode's first
-// config read sees a clean file. Best-effort and quiet — we never want to
-// block boot on a filesystem hiccup.
+// Two paths, symmetric:
+//   - plugin enabled  → ensure swarm provider entry IS in opencode.json
+//   - plugin disabled → ensure swarm provider entry IS NOT in opencode.json
+//
+// Both run async-fire-and-forget. Tested empirically: the side effect lands
+// before the provider read because internal.ts is imported during TUI
+// module evaluation, which is upstream of OpenCode's config-load layer.
+//
+// If the plugin's tui() init later fails to actually bind 7777, its catch
+// block in index.tsx calls removeSwarmProviderFromConfig() to undo this
+// pre-seed and show a blocking dialog. So a failed bind never strands the
+// user with a phantom-provider entry — even with this eager write.
 if (process.env.OPENCODE_DISABLE_SWARM_PLUGIN) {
   void removeSwarmProviderFromConfig().catch(() => {
-    // logging the failure here would require pulling logger deps into this
-    // module; we accept silent failure because the only consequence is the
-    // user keeps seeing the phantom-provider error and we already point at
-    // ~/.config/swarm/swarm-plugin.log + the manual rm command in our docs.
+    // logging would require pulling logger deps into this module; silent
+    // failure is acceptable because the only consequence is a phantom-
+    // provider error the user already has remediation steps for in
+    // ~/.config/swarm/swarm-plugin.log and our README.
+  })
+} else {
+  void ensureSwarmProviderInConfig(SWARM_DEFAULT_PORT).catch(() => {
+    // Same posture: swallow filesystem hiccups. If this write fails, the
+    // plugin's tui() init still runs ensureSwarmProviderInConfig as a
+    // second attempt, so we have two chances to land the config.
   })
 }
 
