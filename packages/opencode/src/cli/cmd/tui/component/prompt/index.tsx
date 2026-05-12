@@ -1,6 +1,10 @@
 import { BoxRenderable, RGBA, TextareaRenderable, MouseEvent, PasteEvent, decodePasteBytes } from "@opentui/core"
 import { createEffect, createMemo, onMount, createSignal, onCleanup, on, Show, Switch, Match } from "solid-js"
-import "opentui-spinner/solid"
+// Spinner registration moved into @tui/component/spinner — the side-effect
+// import here resolved through opentui-spinner's nested @opentui/solid copy
+// (created because of an out-of-range peerDep), registering on the wrong
+// componentCatalogue and breaking the <spinner> intrinsic at runtime. See
+// the comment in spinner.tsx for full explanation.
 import path from "path"
 import { fileURLToPath } from "url"
 import { Filesystem } from "@/util/filesystem"
