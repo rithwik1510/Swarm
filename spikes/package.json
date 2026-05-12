@@ -1,0 +1,17 @@
+{
+  "name": "@swarm/spikes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "spike:codex": "bun run codex.ts",
+    "spike:claude": "bun run claude.ts",
+    "spike:opencode-go": "bun run opencode-go.ts"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "catalog:",
+    "ulid": "catalog:",
+    "strip-ansi": "^7.1.0",
+    "pino": "^9.5.0",
+    "pino-pretty": "^11.3.0"
+  }
+}

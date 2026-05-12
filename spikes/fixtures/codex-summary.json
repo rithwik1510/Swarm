@@ -1,0 +1,20 @@
+{
+  "cli": "codex",
+  "mode": "non-interactive v2 (codex exec, stricter prompts, plain-English executor)",
+  "planner": {
+    "ok": false,
+    "fenceCount": 0,
+    "plan": [],
+    "durationMs": 17503,
+    "exitCode": 1,
+    "timedOut": false
+  },
+  "executor": {
+    "ok": false,
+    "fileEdited": false,
+    "durationMs": 16132,
+    "exitCode": 1,
+    "timedOut": false,
+    "finalFileContent": "export function fetchUser(id: string) { return null; }\n"
+  }
+}

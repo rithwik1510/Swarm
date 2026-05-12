@@ -1,0 +1,82 @@
+{
+  "cli": "claude",
+  "mode": "non-interactive v2 (--output-format json + --append-system-prompt + --allowed-tools)",
+  "planner": {
+    "ok": true,
+    "fenceCount": 1,
+    "plan": [
+      {
+        "id": "rename-symbol",
+        "desc": "Rename all occurrences of getUserData to fetchUser across src/user.ts and src/user.test.ts",
+        "complexity": "easy",
+        "fileSet": [
+          "src/user.ts",
+          "src/user.test.ts"
+        ],
+        "dependsOn": []
+      },
+      {
+        "id": "add-docstrings",
+        "desc": "Add JSDoc docstrings to every fetchUser declaration and export in src/user.ts",
+        "complexity": "easy",
+        "fileSet": [
+          "src/user.ts"
+        ],
+        "dependsOn": [
+          "rename-symbol"
+        ]
+      },
+      {
+        "id": "write-jest-test",
+        "desc": "Write a new Jest test for fetchUser in src/user.test.ts covering happy path and edge cases",
+        "complexity": "medium",
+        "fileSet": [
+          "src/user.ts",
+          "src/user.test.ts"
+        ],
+        "dependsOn": [
+          "rename-symbol"
+        ]
+      },
+      {
+        "id": "fix-readme-typo",
+        "desc": "Identify and fix the typo in README.md",
+        "complexity": "easy",
+        "fileSet": [
+          "README.md"
+        ],
+        "dependsOn": []
+      }
+    ],
+    "durationMs": 14075,
+    "exitCode": 0,
+    "timedOut": false,
+    "envelopeKeys": [
+      "type",
+      "subtype",
+      "is_error",
+      "api_error_status",
+      "duration_ms",
+      "duration_api_ms",
+      "num_turns",
+      "result",
+      "stop_reason",
+      "session_id",
+      "total_cost_usd",
+      "usage",
+      "modelUsage",
+      "permission_denials",
+      "terminal_reason",
+      "fast_mode_state",
+      "uuid"
+    ]
+  },
+  "executor": {
+    "ok": true,
+    "fileEdited": true,
+    "durationMs": 11238,
+    "exitCode": 0,
+    "timedOut": false,
+    "finalFileContent": "/**\n * Fetches a user by id. Returns null if no user with that id exists.\n */\nexport function fetchUser(id: string) { return null; }\n"
+  }
+}

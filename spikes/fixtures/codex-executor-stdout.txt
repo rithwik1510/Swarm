@@ -1,0 +1,18 @@
+Reading additional input from stdin...
+OpenAI Codex v0.118.0 (research preview)
+--------
+workdir: C:\Users\posan\.gstack\projects\Newidea\opencode-Mutli-Model\.swarm-spike-scratch\codex-exec-zJU6Lt
+model: gpt-5.5
+provider: openai
+approval: never
+sandbox: danger-full-access
+reasoning effort: medium
+reasoning summaries: none
+session id: 019dfbd6-8bf3-7363-8ebd-e8e835fbf772
+--------
+user
+STRICT INSTRUCTIONS — follow these exactly:
+2026-05-06T05:50:35.714023Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when AuthRequired(AuthRequiredError { www_authenticate_header: "Bearer error=\"invalid_token\", error_description=\"Invalid token\", resource_metadata=\"https://mcp.sanity.io/.well-known/oauth-protected-resource\"" })
+2026-05-06T05:50:35.832102Z ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed, when Auth(TokenRefreshFailed("Failed to parse server response"))
+ERROR: {"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'gpt-5.5' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again."}}
+ERROR: {"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'gpt-5.5' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again."}}
