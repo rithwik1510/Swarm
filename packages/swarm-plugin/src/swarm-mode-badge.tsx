@@ -1,4 +1,4 @@
-import { Show, type Accessor } from "solid-js";
+import { createMemo, Show, type Accessor } from "solid-js";
 import type { TuiPluginApi, TuiThemeCurrent } from "@opencode-ai/plugin/tui";
 
 export interface SwarmModeBadgeProps {
@@ -15,23 +15,26 @@ function rgbaToHex(c: TuiThemeCurrent[keyof TuiThemeCurrent]): string {
 }
 
 /**
- * A persistent "SWARM" badge that renders only when the active model is
- * swarm/conductor. Mounted in the session_prompt_right slot so users have a
- * stable visual confirmation that swarm mode is on, beyond the toast that
- * fades. Recommended placement per user feedback: visible alongside the model
- * picker so it's obvious without hunting.
+ * Persistent "SWARM" badge rendered only when the active model is
+ * swarm/conductor. Mounted into session_prompt_right + home_prompt_right.
+ *
+ * Layout note: the host Prompt component already wraps right-slot content in
+ * `<box flexDirection="row" gap={1} alignItems="center">`, so this component
+ * must NOT add another box wrapper — doing so destabilises the prompt-row's
+ * flex calculation under Windows Terminal and causes the whole TUI to render
+ * into a too-small viewport (prompt drifts to the middle, orphan glyphs leak
+ * outside the dirty rect). Render `<text>` directly. Use createMemo so the
+ * reactive read is a stable subscription, not a per-render accessor.
  */
 export function SwarmModeBadge(props: SwarmModeBadgeProps) {
-  const isSwarm = () => {
+  const isSwarm = createMemo(() => {
     const m = props.api.model.current();
     return m?.providerID === "swarm" && m?.modelID === "conductor";
-  };
+  });
 
   return (
     <Show when={isSwarm()}>
-      <box paddingLeft={1} paddingRight={1}>
-        <text fg={rgbaToHex(props.theme().accent)}>● SWARM</text>
-      </box>
+      <text fg={rgbaToHex(props.theme().accent)}>● SWARM</text>
     </Show>
   );
 }
