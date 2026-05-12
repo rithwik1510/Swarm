@@ -55,6 +55,16 @@ export class Conductor {
     // be picked up forever by pickNextFrontierSubtask in a 100-events-per-second
     // loop. Mark-and-skip terminates the dispatch loop cleanly.
     const failed = new Set<string>();
+    // subtaskId → workerId of the most recent worker that failed on that
+    // subtask before it was retagged-as-hard. Lets us emit frontier_rescued
+    // events that link the failed worker tile in the sidebar to its eventual
+    // successful frontier rescue, so the user sees the honest cost story.
+    const subtaskToFailedWorker = new Map<string, string>();
+    // Track the latest frontier model/cli that locked for the rescue path.
+    // Frontier executor emits model_locked once early; we keep the value to
+    // include it in the frontier_rescued event payload without an extra lookup.
+    let lastFrontierCli: string | undefined;
+    let lastFrontierModel: string | undefined;
     const ossFeedbackQueue: OssFeedbackEntry[] = [];
     const events: Update[] = [];
     const inflight = new Set<Promise<void>>();
@@ -118,12 +128,14 @@ export class Conductor {
           });
         } catch (err) {
           push({ type: "worker_failed", workerId: w.workerId, error: (err as Error).message });
+          subtaskToFailedWorker.set(sub.id, w.workerId);
           retagAsHard(sub);
           return;
         }
 
         if (result.status !== "done" || !result.patchPath) {
           push({ type: "worker_failed", workerId: w.workerId, error: result.stdoutTail || "worker reported failed" });
+          subtaskToFailedWorker.set(sub.id, w.workerId);
           retagAsHard(sub);
           return;
         }
@@ -133,6 +145,7 @@ export class Conductor {
         const applyResult = await applyWorkerPatch({ stagingPath: set!.staging, patchPath: result.patchPath, mutex });
         if (!applyResult.applied) {
           push({ type: "worker_failed", workerId: w.workerId, error: `apply failed: ${applyResult.reason}` });
+          subtaskToFailedWorker.set(sub.id, w.workerId);
           retagAsHard(sub);
           return;
         }
@@ -162,6 +175,8 @@ export class Conductor {
           extraContext.length > 0 ? extraContext : undefined,
           (e) => {
             if (e.type === "model_locked") {
+              lastFrontierCli = e.cli;
+              lastFrontierModel = e.model;
               push({ type: "frontier_model_locked", subtaskId: fsub.id, cli: e.cli, model: e.model });
             } else if (e.type === "progress") {
               push({ type: "frontier_msg", chunk: e.chunk });
@@ -171,6 +186,20 @@ export class Conductor {
         totalCost += patch.costUsd ?? 0;
         completed.add(fsub.id);
         push({ type: "frontier_done", subtaskId: fsub.id, patchPath: patch.patchPath });
+        // If this subtask had a failed worker that was retagged-as-hard, this
+        // execution is the rescue path. Emit frontier_rescued so the sidebar
+        // can annotate the failed worker tile with "↳ rescued by frontier".
+        const rescuedWorkerId = subtaskToFailedWorker.get(fsub.id);
+        if (rescuedWorkerId) {
+          push({
+            type: "frontier_rescued",
+            subtaskId: fsub.id,
+            rescuedWorkerId,
+            cli: lastFrontierCli ?? "unknown",
+            model: lastFrontierModel ?? "auto"
+          });
+          subtaskToFailedWorker.delete(fsub.id);
+        }
       } catch (err) {
         push({ type: "worker_failed", workerId: `frontier-${fsub.id}`, error: (err as Error).message });
         // Permanently fail the subtask. Without this, the dispatch loop

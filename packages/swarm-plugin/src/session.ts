@@ -8,6 +8,10 @@ export interface WorkerTile {
   status: "queued" | "running" | "done" | "failed";
   stdoutTail: string[];
   costUsd: number;
+  /** Set when this worker failed AND the frontier subsequently rescued
+   * the same subtask. The sidebar uses this to annotate the failed tile
+   * with "↳ rescued by frontier (sonnet)" so the cost story stays honest. */
+  rescuedBy?: { cli: string; model: string };
 }
 
 export interface PendingMerge {
@@ -83,6 +87,15 @@ export function applyUpdateToSidebar(u: Update): void {
     case "worker_failed":
       setActiveWorkers((list) =>
         list.map((w) => (w.id === u.workerId ? { ...w, status: "failed" } : w))
+      );
+      return;
+    case "frontier_rescued":
+      setActiveWorkers((list) =>
+        list.map((w) =>
+          w.id === u.rescuedWorkerId
+            ? { ...w, rescuedBy: { cli: u.cli, model: u.model } }
+            : w
+        )
       );
       return;
     case "session_done":

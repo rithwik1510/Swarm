@@ -15,6 +15,17 @@ export type Update =
   | { type: "frontier_done"; subtaskId: string; patchPath: string }
   | { type: "staging_rebased" }
   | {
+      /** Emitted when a subtask whose worker previously failed was then
+       * successfully completed by the frontier executor. Lets the sidebar
+       * link a "✗ failed worker" tile to its eventual "→ rescued by claude"
+       * outcome so users see the real cost story, not a misleading red mark. */
+      type: "frontier_rescued";
+      subtaskId: string;
+      rescuedWorkerId: string;
+      cli: string;
+      model: string;
+    }
+  | {
       type: "session_done";
       sessionId: string;
       totalCostUsd: number;

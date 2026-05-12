@@ -51,6 +51,13 @@ export function SidebarWorkers(props: SidebarWorkersProps) {
                   <text fg={rgbaToHex(props.theme().success)}>${w.costUsd.toFixed(3)}</text>
                 </box>
               </Show>
+              <Show when={w.rescuedBy}>
+                <box paddingLeft={2}>
+                  <text fg={rgbaToHex(props.theme().success)}>
+                    {`↳ rescued by frontier (${w.rescuedBy!.model})`}
+                  </text>
+                </box>
+              </Show>
             </box>
           )}
         </For>

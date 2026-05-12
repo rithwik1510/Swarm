@@ -306,6 +306,52 @@ test("Conductor: frontier progress chunk is relayed as frontier_msg Update", asy
   if (msgs[1].type === "frontier_msg") expect(msgs[1].chunk).toBe("writing...\n");
 }, 30_000);
 
+test("Conductor: frontier_rescued fires when worker fails then frontier succeeds", async () => {
+  // Worker stub fails (empty patch) on the easy task → retagged-as-hard →
+  // frontier stub succeeds. Expected: frontier_rescued event whose
+  // rescuedWorkerId matches the failed worker's id (`w-t1`).
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [
+    { id:"t1", desc:"easy then rescued", complexity:"easy", fileSet:["a.ts"], dependsOn:[] }
+  ];
+  const failingWorker: WorkerBackend = {
+    name: "failing",
+    async run(task: WorkerTask, _s: AbortSignal): Promise<WorkerResult> {
+      const p = join(task.worktreePath, "result.patch");
+      writeFileSync(p, "");
+      return { workerId: task.id, status: "done", filesChanged: [], patchPath: p, stdoutTail: "", exitCode: 0, modelUsed: "failing", costUsd: 0, durationMs: 1 };
+    }
+  };
+  const rescuingFrontier: FrontierCLI = {
+    plan: async () => ({ subtasks: plan }),
+    execute: async (s: Subtask, wp: string, _ctx?: string, onEvent?: (e: FrontierExecEvent) => void): Promise<Patch> => {
+      if (onEvent) onEvent({ type: "model_locked", cli: "claude", model: "sonnet" });
+      const file = join(wp, `f-${s.id}.txt`);
+      writeFileSync(file, "rescued\n");
+      await gitRun(["add", "."], { cwd: wp });
+      await gitRun(["commit", "-m", `f-${s.id}`], { cwd: wp });
+      const diff = await gitRun(["format-patch", "-1", "--stdout"], { cwd: wp });
+      const p = join(wp, `result-${s.id}.patch`);
+      writeFileSync(p, diff.stdout);
+      return { patchPath: p, filesChanged: [`f-${s.id}.txt`], costUsd: 0.05 };
+    },
+    stream: async function* (): AsyncIterable<FrontierEvent> { yield { type: "turn_end" }; },
+    close: async () => {}
+  };
+  const conductor = new Conductor({ frontier: rescuingFrontier, workerBackend: failingWorker, repoRoot: repo, swarmHome: home, rebaseIntervalMs: 60_000 });
+  const events: Update[] = [];
+  for await (const u of conductor.run("x", new AbortController().signal)) events.push(u);
+  const rescued = events.find(e => e.type === "frontier_rescued");
+  expect(rescued).toBeDefined();
+  if (rescued?.type === "frontier_rescued") {
+    expect(rescued.subtaskId).toBe("t1");
+    expect(rescued.rescuedWorkerId).toBe("w-t1");
+    expect(rescued.cli).toBe("claude");
+    expect(rescued.model).toBe("sonnet");
+  }
+}, 30_000);
+
 test("Conductor: session_done carries completed and failed subtask IDs", async () => {
   // Mix of one easy (worker succeeds) + one hard (frontier throws). Expected:
   // session_done.completedSubtaskIds=["easy-1"], failedSubtaskIds=["hard-1"].
