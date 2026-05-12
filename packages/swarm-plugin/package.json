@@ -6,7 +6,8 @@
   "description": "OpenCode TUI plugin: /swarm command + swarm route. Hosts the visible swarm pane.",
   "license": "MIT",
   "exports": {
-    ".": "./src/index.tsx"
+    ".": "./src/index.tsx",
+    "./swarm-config-bootstrap": "./src/swarm-config-bootstrap.ts"
   },
   "scripts": {
     "typecheck": "tsgo --noEmit"
