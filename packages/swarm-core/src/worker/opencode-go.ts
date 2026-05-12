@@ -71,7 +71,13 @@ export class OpenCodeGoBackend implements WorkerBackend {
         if (onEvent && content.length > 0) onEvent({ type: "progress", chunk: tail(content, 2000) });
         const written = applyWorkerOutput(content, task.worktreePath);
 
-        const diff = await gitRun(["diff", "--no-color", "HEAD"], { cwd: task.worktreePath });
+        // `git diff HEAD` excludes untracked files — a worker creating a new
+        // file in a new directory would produce a 0-byte patch and the
+        // conductor would treat the task as failed. Stage everything first so
+        // newly created files become visible, then diff --cached. See
+        // regression tests in worker/file-edit.test.ts.
+        await gitRun(["add", "-A"], { cwd: task.worktreePath });
+        const diff = await gitRun(["diff", "--no-color", "--cached", "HEAD"], { cwd: task.worktreePath });
         const patchPath = join(task.worktreePath, "result.patch");
         writeFileSync(patchPath, diff.stdout);
 

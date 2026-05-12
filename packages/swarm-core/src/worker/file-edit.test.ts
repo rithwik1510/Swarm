@@ -1,7 +1,8 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { applyWorkerOutput, buildWorkerUserMessage, buildContextBrief, buildFrontierOssFeedback } from "./file-edit.ts";
 import type { Subtask } from "../frontier/types.ts";
 
@@ -84,4 +85,40 @@ test("buildFrontierOssFeedback lists OSS-completed tasks and their files", () =>
 
 test("buildFrontierOssFeedback returns empty string when nothing completed", () => {
   expect(buildFrontierOssFeedback({ completedSinceLastFrontierCall: [] })).toBe("");
+});
+
+// Regression: snake-game session (2026-05-12) where all 3 OSS workers
+// silently failed with "apply failed: worker produced no changes". The
+// worker wrote new files into the worktree correctly, but the patch-
+// capture used `git diff HEAD`, which does NOT include untracked files —
+// so the resulting patch was 0 bytes and the conductor treated the worker
+// as failed. The fix uses `git add -A` followed by `git diff --cached HEAD`.
+// This test locks in BOTH behaviours so the bug cannot reappear.
+function initRepo(dir: string): void {
+  spawnSync("git", ["init", "-q"], { cwd: dir });
+  spawnSync("git", ["config", "user.email", "t@t"], { cwd: dir });
+  spawnSync("git", ["config", "user.name", "t"], { cwd: dir });
+  writeFileSync(join(dir, "README"), "hi\n");
+  spawnSync("git", ["add", "."], { cwd: dir });
+  spawnSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+}
+
+test("worker diff-capture: git diff HEAD MISSES new file in new directory (the bug)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-diff-old-"));
+  initRepo(dir);
+  mkdirSync(join(dir, "snake-game"));
+  writeFileSync(join(dir, "snake-game", "index.html"), "<!DOCTYPE html>\n");
+  const old = spawnSync("git", ["diff", "--no-color", "HEAD"], { cwd: dir, encoding: "utf8" });
+  expect(old.stdout.trim()).toBe(""); // ← this is the bug
+});
+
+test("worker diff-capture: git add -A then diff --cached HEAD captures new file (the fix)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-diff-new-"));
+  initRepo(dir);
+  mkdirSync(join(dir, "snake-game"));
+  writeFileSync(join(dir, "snake-game", "index.html"), "<!DOCTYPE html>\n");
+  spawnSync("git", ["add", "-A"], { cwd: dir });
+  const fresh = spawnSync("git", ["diff", "--no-color", "--cached", "HEAD"], { cwd: dir, encoding: "utf8" });
+  expect(fresh.stdout).toContain("snake-game/index.html");
+  expect(fresh.stdout).toContain("+<!DOCTYPE html>");
 });
