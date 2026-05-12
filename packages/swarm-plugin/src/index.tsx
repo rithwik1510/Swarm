@@ -1,9 +1,26 @@
 import { createEffect } from "solid-js";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui";
 import { openStore, pruneOrphanWorktrees, type ServeHandle } from "@swarm/core";
+
+/**
+ * Append-only startup log at ~/.config/swarm/swarm-plugin.log. Lets us trace
+ * what happened across multiple bun dev restarts — invaluable when the TUI
+ * boots into a phantom-provider retry loop and the user has no other signal
+ * about WHY the plugin's local server didn't come up. Quiet on errors; never
+ * blocks plugin init.
+ */
+function logStartup(line: string): void {
+  try {
+    const dir = join(homedir(), ".config", "swarm");
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, "swarm-plugin.log"), `[${new Date().toISOString()}] ${line}\n`, "utf8");
+  } catch {
+    // logging is best-effort
+  }
+}
 
 /**
  * Read ~/.config/swarm/.env (set by /swarm-config when the user enters their
@@ -30,7 +47,7 @@ function loadSwarmEnvFile(): void {
 import { SwarmWordmark } from "./swarm-wordmark.tsx";
 import { SidebarWorkers } from "./sidebar-workers.tsx";
 import { startSwarmServer } from "./swarm-server.ts";
-import { ensureSwarmProviderInConfig } from "./swarm-config-bootstrap.ts";
+import { ensureSwarmProviderInConfig, removeSwarmProviderFromConfig } from "./swarm-config-bootstrap.ts";
 import { PendingMergeStore } from "./session.ts";
 import { showMergeReview } from "./merge-review-dialog.tsx";
 import { activateSwarm } from "./swarm-activate.ts";
@@ -69,6 +86,20 @@ const tui: TuiPlugin = async (api) => {
 
   // Start the local OpenAI-compatible server. Each request runs a fresh
   // Conductor session. Server uses port 7777 by default.
+  //
+  // Self-healing contract: opencode.json's `swarm` provider entry only makes
+  // sense when this server is up. The two pieces of state — on-disk config
+  // and in-process server — must agree. So:
+  //   - on bind success: ensureSwarmProviderInConfig writes the entry
+  //   - on bind failure: removeSwarmProviderFromConfig strips the entry
+  //
+  // Without the strip on failure, OpenCode reads a stale opencode.json from
+  // a previous successful run, registers `swarm/conductor` as a provider, and
+  // dispatches every chat to http://127.0.0.1:7777 → "Cannot connect to API:
+  // Unable to connect" with exponential backoff retries forever (16s in the
+  // user's screenshot was attempt 5: 1→2→4→8→16). The 10s ephemeral toast
+  // that previously surfaced bind failures was easy to miss while the spinner
+  // was crashing, so the user spent multiple sessions chasing a phantom.
   let handle: ServeHandle | null = null;
   try {
     handle = await startSwarmServer({
@@ -77,22 +108,48 @@ const tui: TuiPlugin = async (api) => {
       projectName,
       baseBranch: api.state.vcs?.branch ?? "main"
     });
+    logStartup(`startup ok port=${handle.port}`);
   } catch (err) {
     const msg = (err as Error).message;
     const hint = msg.includes("in use") || msg.includes("EADDRINUSE")
-      ? " (port 7777 already taken — close other swarm processes and restart)"
-      : "";
-    api.ui.toast({
-      variant: "error",
-      message: `swarm server failed to start: ${msg}${hint}`,
-      duration: 10_000
-    });
+      ? "Another bun dev or stale process is holding port 7777. " +
+        "Run `Get-NetTCPConnection -LocalPort 7777` (PowerShell) or " +
+        "`netstat -ano | findstr 7777` (cmd) to find the PID, then taskkill it."
+      : "Check ~/.config/swarm/swarm-plugin.log for the full trace.";
+    logStartup(`startup FAILED: ${msg}`);
+
+    // Self-heal: remove the swarm provider entry so OpenCode doesn't continue
+    // dispatching to a phantom URL. User falls back to anthropic/openai/etc.
+    let removed = false;
+    try {
+      await removeSwarmProviderFromConfig();
+      removed = true;
+      logStartup(`self-heal: removed swarm provider from opencode.json`);
+    } catch (cleanupErr) {
+      logStartup(`self-heal FAILED: ${(cleanupErr as Error).message}`);
+    }
+
+    // Visible dialog (NOT a toast — toasts disappear in 10s and the user
+    // misses them when other UI is active). User must explicitly dismiss.
+    api.ui.dialog.replace(() =>
+      api.ui.DialogConfirm({
+        title: "Swarm server failed to start",
+        message:
+          `${msg}\n\n${hint}\n\n` +
+          (removed
+            ? `The 'swarm' provider has been auto-removed from ~/.config/swarm/opencode.json so chat won't hit a phantom URL. Restart bun dev to retry binding the server.`
+            : `WARNING: could not auto-clean opencode.json. If you see "Cannot connect to API" errors, manually delete ~/.config/swarm/opencode.json and restart bun dev.`),
+        onConfirm() { api.ui.dialog.clear(); },
+        onCancel() { api.ui.dialog.clear(); }
+      })
+    );
   }
 
   // First-boot config bootstrap: ensure the swarm provider is registered in
   // ~/.config/swarm/opencode.json so OpenCode discovers it. Idempotent.
   if (handle) {
     await ensureSwarmProviderInConfig(handle.port).catch((err) => {
+      logStartup(`provider config write FAILED: ${(err as Error).message}`);
       api.ui.toast({
         variant: "warning",
         message: `swarm provider config not written: ${(err as Error).message}`
