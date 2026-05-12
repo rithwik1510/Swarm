@@ -1,7 +1,7 @@
 import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { Database } from "bun:sqlite";
 import { eq, desc, inArray } from "drizzle-orm";
-import { sessions, turns, workers, type NewSession, type NewTurn, type NewWorker, type Session, type Turn, type Worker } from "./schema.ts";
+import { sessions, turns, workers, sessionErrors, type NewSession, type NewTurn, type NewWorker, type NewSessionError, type Session, type Turn, type Worker, type SessionError } from "./schema.ts";
 
 export interface OpenStoreOptions {
   /** Path to the SQLite file. Use ":memory:" for tests. */
@@ -54,6 +54,16 @@ CREATE TABLE IF NOT EXISTS workers (
   ended_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_workers_turn ON workers(turn_id);
+
+CREATE TABLE IF NOT EXISTS session_errors (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  source TEXT NOT NULL,
+  subtask_id TEXT,
+  message TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_errors_session ON session_errors(session_id);
 `;
 
 export interface SwarmStore {
@@ -72,9 +82,11 @@ export interface SwarmStore {
     patchApplied: boolean
   ): Promise<void>;
   lockWorkerModel(id: string, modelUsed: string): Promise<void>;
+  insertSessionError(row: NewSessionError): Promise<void>;
   getSession(id: string): Promise<Session | null>;
   getTurns(sessionId: string): Promise<Turn[]>;
   getWorkers(sessionId: string): Promise<Worker[]>;
+  getSessionErrors(sessionId: string): Promise<SessionError[]>;
   recentSessions(limit: number): Promise<Session[]>;
   close(): void;
 }
@@ -123,6 +135,9 @@ export function openStore(opts: OpenStoreOptions): SwarmStore {
         .where(eq(workers.id, id))
         .run();
     },
+    async insertSessionError(row) {
+      db.insert(sessionErrors).values(row).run();
+    },
     async getSession(id) {
       const row = db.select().from(sessions).where(eq(sessions.id, id)).get();
       return row ?? null;
@@ -135,6 +150,9 @@ export function openStore(opts: OpenStoreOptions): SwarmStore {
       if (ts.length === 0) return [];
       const turnIds = ts.map((t) => t.id);
       return db.select().from(workers).where(inArray(workers.turnId, turnIds)).all();
+    },
+    async getSessionErrors(sessionId) {
+      return db.select().from(sessionErrors).where(eq(sessionErrors.sessionId, sessionId)).all();
     },
     async recentSessions(limit) {
       return db.select().from(sessions).orderBy(desc(sessions.startedAt)).limit(limit).all();

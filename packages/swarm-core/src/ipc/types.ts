@@ -26,6 +26,15 @@ export type Update =
       model: string;
     }
   | {
+      /** Emitted when the frontier executor throws on a subtask (worker
+       * failed AND frontier rescue also failed). Persisted to session_errors
+       * so post-mortems can see WHY a session ended with partial completion,
+       * instead of the error being silently lost as it was before. */
+      type: "frontier_failed";
+      subtaskId: string;
+      error: string;
+    }
+  | {
       type: "session_done";
       sessionId: string;
       totalCostUsd: number;

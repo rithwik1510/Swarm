@@ -132,3 +132,21 @@ test("bridge: frontier_msg accumulates into frontierTranscript", async () => {
   expect(ctx.frontierTranscript.value).toBe("thinking...\ndone.\n");
   store.close();
 });
+
+test("bridge: frontier_failed inserts a row into session_errors", async () => {
+  const store = openStore({ path: ":memory:" });
+  const ctx = freshContext();
+  await applyUpdateToStore(store, { type: "session_started", sessionId: ctx.sessionId, userTask: "x" }, ctx);
+  await applyUpdateToStore(store, { type: "plan_ready", plan: [] }, ctx);
+  await applyUpdateToStore(store, {
+    type: "frontier_failed",
+    subtaskId: "game-logic",
+    error: "claude hit max_turns(8/8) before completing"
+  }, ctx);
+  const rows = await store.getSessionErrors(ctx.sessionId);
+  expect(rows.length).toBe(1);
+  expect(rows[0].source).toBe("frontier_executor");
+  expect(rows[0].subtaskId).toBe("game-logic");
+  expect(rows[0].message).toContain("max_turns");
+  store.close();
+});

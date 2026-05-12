@@ -58,9 +58,32 @@ export const workers = sqliteTable(
   })
 );
 
+/** Errors recorded during a session. v0 captures only frontier-executor
+ *  failures (the worker-failed path already populates `workers.status`
+ *  and `workers.stdout_tail`). Lets post-mortems answer "WHY did session X
+ *  end with only 2/6 subtasks completed?" without re-running. */
+export const sessionErrors = sqliteTable(
+  "session_errors",
+  {
+    id: text("id").primaryKey(),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => sessions.id),
+    source: text("source").notNull(),       // e.g. "frontier_executor"
+    subtaskId: text("subtask_id"),
+    message: text("message").notNull(),
+    createdAt: integer("created_at").notNull()
+  },
+  (t) => ({
+    bySession: index("idx_session_errors_session").on(t.sessionId)
+  })
+);
+
 export type Session = typeof sessions.$inferSelect;
 export type NewSession = typeof sessions.$inferInsert;
 export type Turn = typeof turns.$inferSelect;
 export type NewTurn = typeof turns.$inferInsert;
 export type Worker = typeof workers.$inferSelect;
 export type NewWorker = typeof workers.$inferInsert;
+export type SessionError = typeof sessionErrors.$inferSelect;
+export type NewSessionError = typeof sessionErrors.$inferInsert;

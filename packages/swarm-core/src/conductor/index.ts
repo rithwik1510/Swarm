@@ -201,7 +201,7 @@ export class Conductor {
           subtaskToFailedWorker.delete(fsub.id);
         }
       } catch (err) {
-        push({ type: "worker_failed", workerId: `frontier-${fsub.id}`, error: (err as Error).message });
+        push({ type: "frontier_failed", subtaskId: fsub.id, error: (err as Error).message });
         // Permanently fail the subtask. Without this, the dispatch loop
         // re-picks the same hard subtask immediately and re-throws, looping
         // hundreds of times per second.

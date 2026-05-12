@@ -31,11 +31,12 @@ export interface BridgeContext {
  *   worker_model_locked    → store.lockWorkerModel
  *   worker_done            → store.finishWorker (status: "done", patch_applied: true)
  *   worker_failed          → store.finishWorker (status: "failed", patch_applied: false)
+ *   frontier_failed        → store.insertSessionError (source="frontier_executor")
  *   session_done           → store.endSession
  *
  * Ignored (no-op): worker_progress, frontier_msg, frontier_done,
- * frontier_model_locked, staging_rebased. These don't have a persist
- * target in v0.
+ * frontier_model_locked, frontier_rescued, staging_rebased. These don't
+ * have a persist target in v0.
  */
 export async function applyUpdateToStore(
   store: SwarmStore,
@@ -112,6 +113,16 @@ export async function applyUpdateToStore(
       }
       return;
     }
+    case "frontier_failed":
+      await store.insertSessionError({
+        id: newId(),
+        sessionId: ctx.sessionId,
+        source: "frontier_executor",
+        subtaskId: u.subtaskId,
+        message: u.error.slice(0, 4096),
+        createdAt: now
+      });
+      return;
     case "session_done":
       await store.endSession(ctx.sessionId, now, null, u.totalCostUsd);
       return;
