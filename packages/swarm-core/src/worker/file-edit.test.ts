@@ -122,3 +122,32 @@ test("worker diff-capture: git add -A then diff --cached HEAD captures new file 
   expect(fresh.stdout).toContain("snake-game/index.html");
   expect(fresh.stdout).toContain("+<!DOCTYPE html>");
 });
+
+test("buildWorkerUserMessage includes project_conventions when agentsMd is provided", () => {
+  const msg = buildWorkerUserMessage({
+    task: { id: "w-x", subtaskId: "x", desc: "do thing", fileSet: [], worktreePath: "/tmp/x" },
+    files: [],
+    agentsMd: "Use 2-space indent. Tests via bun test."
+  });
+  expect(msg).toContain("<project_conventions>");
+  expect(msg).toContain("Use 2-space indent");
+});
+
+test("buildWorkerUserMessage includes project_memory when memory is provided", () => {
+  const msg = buildWorkerUserMessage({
+    task: { id: "w-x", subtaskId: "x", desc: "do thing", fileSet: [], worktreePath: "/tmp/x" },
+    files: [],
+    memory: "## 2026-05-13\nBuilt the snake game under games/snake/."
+  });
+  expect(msg).toContain("<project_memory>");
+  expect(msg).toContain("Built the snake game");
+});
+
+test("buildWorkerUserMessage omits project context sections when both fields are empty", () => {
+  const msg = buildWorkerUserMessage({
+    task: { id: "w-x", subtaskId: "x", desc: "do thing", fileSet: [], worktreePath: "/tmp/x" },
+    files: []
+  });
+  expect(msg).not.toContain("<project_conventions>");
+  expect(msg).not.toContain("<project_memory>");
+});

@@ -33,6 +33,10 @@ export interface WorkerPromptInput {
   /** File contents read from disk before the LLM call. */
   files: Array<{ path: string; content: string }>;
   contextBrief?: string;
+  /** AGENTS.md content from repo root (optional, empty string if absent). */
+  agentsMd?: string;
+  /** .swarm/memory.md rolling summary (optional, empty string if absent). */
+  memory?: string;
 }
 
 export function buildWorkerUserMessage(input: WorkerPromptInput): string {
@@ -44,14 +48,29 @@ ${f.content}
     )
     .join("\n\n");
 
-  const taskLine = `Task: ${input.task.desc}`;
-  const filesSection = `Files in scope (current contents):\n\n${filesBlock || "(no existing files in scope — create new ones if needed)"}`;
-  const footer = `Apply the change. Output the new file contents as fenced blocks.`;
+  const sections: string[] = [];
 
-  if (input.contextBrief) {
-    return `${input.contextBrief}\n\n${taskLine}\n\n${filesSection}\n\n${footer}`;
+  // Project context: AGENTS.md (conventions) + memory.md (past sessions).
+  // The worker sees these BEFORE the contextBrief so it understands the
+  // project shape before the current-session subtask plan.
+  const ctx: string[] = [];
+  if (input.agentsMd && input.agentsMd.length > 0) {
+    ctx.push(`<project_conventions>\n${input.agentsMd}\n</project_conventions>`);
   }
-  return `${taskLine}\n\n${filesSection}\n\n${footer}`;
+  if (input.memory && input.memory.length > 0) {
+    ctx.push(`<project_memory>\n${input.memory}\n</project_memory>`);
+  }
+  if (ctx.length > 0) sections.push(ctx.join("\n\n"));
+
+  if (input.contextBrief) sections.push(input.contextBrief);
+
+  sections.push(`Task: ${input.task.desc}`);
+  sections.push(
+    `Files in scope (current contents):\n\n${filesBlock || "(no existing files in scope — create new ones if needed)"}`
+  );
+  sections.push(`Apply the change. Output the new file contents as fenced blocks.`);
+
+  return sections.join("\n\n");
 }
 
 /** Read the current file-set contents from the worktree (missing files are skipped). */
