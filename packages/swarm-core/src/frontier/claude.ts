@@ -40,13 +40,24 @@ export class ClaudeFrontier implements FrontierCLI {
   async plan(userTask: string, repoCtx: RepoContext): Promise<PlanResult> {
     const userPrompt = buildPlannerUser({ userTask, repoTree: repoCtx.tree });
 
+    const projectContext: string[] = [];
+    if (repoCtx.agentsMd && repoCtx.agentsMd.length > 0) {
+      projectContext.push("## Project conventions (from AGENTS.md)\n\n" + repoCtx.agentsMd);
+    }
+    if (repoCtx.memory && repoCtx.memory.length > 0) {
+      projectContext.push("## Project memory (rolling session summary)\n\n" + repoCtx.memory);
+    }
+    const systemPrompt = projectContext.length > 0
+      ? projectContext.join("\n\n") + "\n\n---\n\n" + PLANNER_SYSTEM
+      : PLANNER_SYSTEM;
+
     const result = await runProc({
       cmd: this.opts.bin,
       args: [
         "--model", this.opts.model,
         "--max-turns", "1",
         "--output-format", "json",
-        "--system-prompt", PLANNER_SYSTEM,
+        "--system-prompt", systemPrompt,
         // Disable all tools in planner mode. Without this, when the user
         // task implies file lookup ("check where it is", "find existing
         // files"), claude tries to use Bash/Read which gets denied in pipe
