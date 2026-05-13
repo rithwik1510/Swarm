@@ -12,6 +12,10 @@ export interface RepoContext {
   rootPath: string;
   tree: string;
   hints?: Record<string, string>;
+  /** Content of <repoRoot>/AGENTS.md (open standard). Empty string if absent. */
+  agentsMd?: string;
+  /** Content of <repoRoot>/.swarm/memory.md. Empty string if absent. */
+  memory?: string;
 }
 
 export interface Patch {
