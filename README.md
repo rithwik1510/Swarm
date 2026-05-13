@@ -106,6 +106,19 @@ cd packages/swarm-core && bun test    # 90+ tests
 cd ../.. && bun run packages/swarm-plugin/scripts/run-probe-all.ts   # end-to-end probes
 ```
 
+## What swarm writes to your repo
+
+Swarm reads `AGENTS.md` (you author it; see https://agents.md/) and writes a
+rolling session summary to `.swarm/memory.md`. The `.swarm/` directory is
+swarm-managed. If you don't want it tracked by git, add this line to your
+`.gitignore`:
+
+    .swarm/
+
+If you DO want it tracked (so memory persists across team members or
+machines), leave it out of `.gitignore` and commit the file. Swarm uses
+atomic writes (temp file + rename) so partial states aren't visible to git.
+
 ## License
 
 Swarm is built on **[sst/opencode](https://github.com/sst/opencode)** (MIT License) at v1.14.39. All Swarm-specific additions — the `@swarm/core` engine, `@swarm/opencode-plugin` TUI plugin, and product rebrand — are also distributed under the **MIT License**. See [`NOTICE.md`](NOTICE.md) for full provenance and attribution.
