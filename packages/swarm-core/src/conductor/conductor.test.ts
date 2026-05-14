@@ -352,6 +352,28 @@ test("Conductor: frontier_rescued fires when worker fails then frontier succeeds
   }
 }, 30_000);
 
+test("Conductor: appends session summary to <repoRoot>/.swarm/memory.md on session_done", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  const plan: Subtask[] = [
+    { id:"t1", desc:"first thing", complexity:"easy", fileSet:["a.ts"], dependsOn:[] }
+  ];
+  const conductor = new Conductor({
+    frontier: stubFrontier(plan),
+    workerBackend: makeStubWorker(),
+    repoRoot: repo,
+    swarmHome: home,
+    rebaseIntervalMs: 60_000
+  });
+  for await (const _u of conductor.run("test task", new AbortController().signal)) {/* drain */}
+  const memPath = join(repo, ".swarm", "memory.md");
+  const exists = (await import("node:fs")).existsSync(memPath);
+  expect(exists).toBe(true);
+  const content = (await import("node:fs")).readFileSync(memPath, "utf8");
+  expect(content).toContain("test task");
+  expect(content).toContain("Completed: t1");
+}, 30_000);
+
 test("Conductor: session_done carries completed and failed subtask IDs", async () => {
   // Mix of one easy (worker succeeds) + one hard (frontier throws). Expected:
   // session_done.completedSubtaskIds=["easy-1"], failedSubtaskIds=["hard-1"].

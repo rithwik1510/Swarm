@@ -43,7 +43,13 @@ export class OpenCodeGoBackend implements WorkerBackend {
   async run(task: WorkerTask, signal: AbortSignal, onEvent?: (e: WorkerEvent) => void): Promise<WorkerResult> {
     const start = Date.now();
     const seedFiles = readWorkerFiles(task);
-    const userMsg = buildWorkerUserMessage({ task, files: seedFiles, contextBrief: task.contextBrief });
+    const userMsg = buildWorkerUserMessage({
+      task,
+      files: seedFiles,
+      contextBrief: task.contextBrief,
+      agentsMd: task.agentsMd,
+      memory: task.memory
+    });
 
     const errors: string[] = [];
     for (const model of this.opts.modelPriority) {

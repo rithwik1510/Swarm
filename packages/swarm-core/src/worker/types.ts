@@ -7,6 +7,10 @@ export interface WorkerTask {
   modelHint?: string;
   /** Conductor-injected brief: overall task goal + completed-subtask list. */
   contextBrief?: string;
+  /** AGENTS.md content from repo root (threaded from RepoContext). */
+  agentsMd?: string;
+  /** .swarm/memory.md rolling summary (threaded from RepoContext). */
+  memory?: string;
 }
 
 export interface WorkerResult {

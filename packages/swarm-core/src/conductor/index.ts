@@ -1,4 +1,4 @@
-import type { FrontierCLI, Subtask } from "../frontier/index.ts";
+import type { FrontierCLI, Subtask, RepoContext } from "../frontier/index.ts";
 import type { WorkerBackend, WorkerTask, WorkerResult } from "../worker/index.ts";
 import type { Update } from "../ipc/types.ts";
 import { Router } from "../router/index.ts";
@@ -10,6 +10,7 @@ import { buildContextBrief, buildFrontierOssFeedback, type OssFeedbackEntry } fr
 import { pickNextWorkerSubtask, pickNextFrontierSubtask } from "./dispatch.ts";
 import { applyWorkerPatch, rebaseStagingOnFrontier } from "./staging.ts";
 import { spawnClaudeText } from "../server/claude-relay.ts";
+import { appendMemory } from "../context/memory.ts";
 
 export interface ConductorConfig {
   frontier: FrontierCLI;
@@ -96,6 +97,7 @@ export class Conductor {
     signal.addEventListener("abort", onParent, { once: true });
 
     let set: WorktreeSet | null = null;
+    let repoCtx: RepoContext | null = null;
     let rebaseTimer: ReturnType<typeof setInterval> | null = null;
 
     // Single OSS worker lifecycle.
@@ -114,7 +116,9 @@ export class Conductor {
         const contextBrief = buildContextBrief({ userTask, allSubtasks: plan, completedIds: completed });
         const task: WorkerTask = {
           id: w.workerId, subtaskId: sub.id, desc: sub.desc,
-          fileSet: sub.fileSet, worktreePath: w.path, contextBrief
+          fileSet: sub.fileSet, worktreePath: w.path, contextBrief,
+          agentsMd: repoCtx?.agentsMd,
+          memory: repoCtx?.memory
         };
 
         let result: WorkerResult;
@@ -218,6 +222,7 @@ export class Conductor {
       set = await createWorktreeSet({ repoRoot: this.repoRoot, swarmHome: this.swarmHome, sessionId, mutex });
 
       const ctx = await buildRepoContext(set.frontier);
+      repoCtx = ctx;
       const planResult = await this.frontier.plan(userTask, ctx);
       plan.push(...planResult.subtasks);
       push({ type: "plan_ready", plan: [...plan] });
@@ -332,6 +337,23 @@ export class Conductor {
       if (inflight.size > 0) await Promise.allSettled([...inflight]);
       while (events.length > 0) yield events.shift()!;
       try { await this.frontier.close(); } catch {}
+      // Persist a session summary to <repoRoot>/.swarm/memory.md so the next
+      // session's planner has context for "continue yesterday's work."
+      try {
+        const date = new Date().toISOString().slice(0, 10);
+        const completedList = [...completed].join(", ") || "(none)";
+        const failedList = [...failed].join(", ") || "(none)";
+        const summary = [
+          `## ${date} — ${userTask.slice(0, 80)}`,
+          `Completed: ${completedList}`,
+          `Failed: ${failedList}`,
+          `Cost: $${totalCost.toFixed(4)}`,
+          ``
+        ].join("\n");
+        appendMemory(this.repoRoot, summary);
+      } catch {
+        // memory.md write failure is non-fatal — session_done still fires.
+      }
       // Cap worktree removal at 5s — `git worktree remove` can hang
       // indefinitely on Windows when index locks linger. We'd rather leave
       // a stale worktree behind than freeze the user's TUI; /swarm-cleanup
