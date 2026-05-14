@@ -18,6 +18,11 @@ export interface SwarmConfig {
     /** Override the default opencode.ai/zen/v1 endpoint if needed. */
     openCodeGoBaseUrl: string;
   };
+  /** Shell command run after `git apply --3way` and before commit. Exit 0 = accept patch.
+   *  Non-zero = revert + retag as hard (frontier rescues). Run in the staging worktree. */
+  verifyCommand?: string;
+  /** Hard timeout for verifyCommand in milliseconds. Defaults to 60_000 (60s). */
+  verifyTimeoutMs?: number;
 }
 
 export function defaultConfig(): SwarmConfig {
@@ -92,8 +97,11 @@ export async function saveConfig(swarmHome: string, cfg: Partial<SwarmConfig>): 
 
 function mergeWithDefaults(partial: Partial<SwarmConfig>): SwarmConfig {
   const d = defaultConfig();
-  return {
+  const merged: SwarmConfig = {
     frontier: { ...d.frontier, ...(partial.frontier ?? {}) },
     workers: { ...d.workers, ...(partial.workers ?? {}) }
   };
+  if (partial.verifyCommand !== undefined) merged.verifyCommand = partial.verifyCommand;
+  if (partial.verifyTimeoutMs !== undefined) merged.verifyTimeoutMs = partial.verifyTimeoutMs;
+  return merged;
 }

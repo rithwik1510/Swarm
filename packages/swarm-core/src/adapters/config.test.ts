@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig, defaultConfig, type SwarmConfig } from "./config.ts";
@@ -38,4 +38,24 @@ test("loadConfig tolerates missing keys (merges with defaults)", async () => {
   expect(c.frontier.cli).toBe("codex");
   expect(c.frontier.claudeModel).toBe("sonnet"); // default filled
   expect(c.workers.defaultBackend).toBe("auto"); // default filled
+});
+
+test("loadConfig: verifyCommand and verifyTimeoutMs are optional", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-cfg-"));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ frontier: { cli: "claude" } }));
+  const cfg = await loadConfig(dir);
+  expect(cfg.verifyCommand).toBeUndefined();
+  expect(cfg.verifyTimeoutMs).toBeUndefined();
+});
+
+test("loadConfig: verifyCommand round-trips from config.json", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-cfg-"));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({
+    frontier: { cli: "claude" },
+    verifyCommand: "bun test",
+    verifyTimeoutMs: 30000
+  }));
+  const cfg = await loadConfig(dir);
+  expect(cfg.verifyCommand).toBe("bun test");
+  expect(cfg.verifyTimeoutMs).toBe(30000);
 });
