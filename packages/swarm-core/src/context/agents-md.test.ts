@@ -23,3 +23,16 @@ test("loadAgentsMd: truncates content over the byte cap and adds marker", () => 
   expect(out.length).toBeLessThanOrEqual(AGENTS_MD_MAX_BYTES + 100); // +100 for marker
   expect(out).toContain("[truncated by swarm at 4096 bytes]");
 });
+
+test("loadAgentsMd: truncates content to a byte cap when content uses multi-byte UTF-8", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-agents-md-"));
+  // 3-byte Hiragana character "あ" × 2000 = 6000 bytes (well over 4096).
+  const multibyte = "あ".repeat(2000);
+  writeFileSync(join(dir, "AGENTS.md"), multibyte);
+  const out = loadAgentsMd(dir);
+  // The truncated body (before the marker) must be ≤ AGENTS_MD_MAX_BYTES bytes.
+  const markerIdx = out.indexOf("[truncated by swarm");
+  expect(markerIdx).toBeGreaterThan(0);
+  const body = out.slice(0, markerIdx);
+  expect(Buffer.byteLength(body, "utf8")).toBeLessThanOrEqual(AGENTS_MD_MAX_BYTES);
+});

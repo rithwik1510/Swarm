@@ -55,7 +55,11 @@ export function appendMemory(repoRoot: string, entry: string): void {
     const nextHeading = merged.indexOf("\n## ", 1);
     if (nextHeading < 0) {
       // No more section breaks; hard-trim from the front.
-      merged = merged.slice(merged.length - MEMORY_MAX_BYTES);
+      // Slice by bytes to honour the cap for multi-byte UTF-8 content.
+      // The leading .replace strips any U+FFFD that results from slicing
+      // mid-character at the start boundary.
+      const buf = Buffer.from(merged, "utf8");
+      merged = buf.slice(buf.length - MEMORY_MAX_BYTES).toString("utf8").replace(/^�+/, "");
       break;
     }
     merged = merged.slice(nextHeading + 1); // drop everything before the next "## "

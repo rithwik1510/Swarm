@@ -351,8 +351,13 @@ export class Conductor {
           ``
         ].join("\n");
         appendMemory(this.repoRoot, summary);
-      } catch {
-        // memory.md write failure is non-fatal — session_done still fires.
+      } catch (err) {
+        // memory.md write failure is non-fatal — session_done still fires — but
+        // surface it so the user knows cross-session memory wasn't persisted.
+        push({
+          type: "frontier_msg",
+          chunk: `\n[swarm] Warning: failed to write .swarm/memory.md — ${(err as Error).message}\n`
+        });
       }
       // Cap worktree removal at 5s — `git worktree remove` can hang
       // indefinitely on Windows when index locks linger. We'd rather leave

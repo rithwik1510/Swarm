@@ -21,7 +21,17 @@ export function loadAgentsMd(repoRoot: string): string {
     const raw = readFileSync(path, "utf8");
     const trimmed = raw.trim();
     if (Buffer.byteLength(trimmed, "utf8") <= AGENTS_MD_MAX_BYTES) return trimmed;
-    return trimmed.slice(0, AGENTS_MD_MAX_BYTES) + "\n\n[truncated by swarm at 4096 bytes]";
+    // Slice by bytes, not JS code units, so multi-byte UTF-8 content (CJK, emoji,
+    // accented Latin) doesn't silently overshoot the cap.  Reserve 2 bytes for the
+    // "\n\n" separator before the truncation marker so the full body (content +
+    // separator) stays within AGENTS_MD_MAX_BYTES.  The .replace strips any trailing
+    // U+FFFD replacement character that Node inserts when the byte slice falls
+    // mid-character.
+    const truncated = Buffer.from(trimmed, "utf8")
+      .slice(0, AGENTS_MD_MAX_BYTES - 2)
+      .toString("utf8")
+      .replace(/�+$/, "");
+    return truncated + "\n\n[truncated by swarm at 4096 bytes]";
   } catch {
     return "";
   }

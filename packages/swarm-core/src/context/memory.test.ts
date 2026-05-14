@@ -43,3 +43,12 @@ test("appendMemory: writes atomically via temp file + rename", () => {
   expect(existsSync(join(dir, ".swarm", "memory.md"))).toBe(true);
   expect(existsSync(join(dir, ".swarm", "memory.md.tmp"))).toBe(false);
 });
+
+test("appendMemory: hard-trim fallback respects byte cap with multi-byte UTF-8", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-memory-"));
+  // Single huge entry with no headings to force the hard-trim path.
+  const noHeading = "あ".repeat(2000); // ~6000 bytes
+  appendMemory(dir, noHeading);
+  const got = readFileSync(join(dir, ".swarm", "memory.md"), "utf8");
+  expect(Buffer.byteLength(got, "utf8")).toBeLessThanOrEqual(MEMORY_MAX_BYTES + 100);
+});
