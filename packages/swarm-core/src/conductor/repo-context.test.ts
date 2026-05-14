@@ -19,7 +19,7 @@ async function initRepo(files: string[]): Promise<string> {
 
 test("lists tracked files in tree string", async () => {
   const repo = await initRepo(["README.md","src/a.ts","src/b.ts"]);
-  const ctx = await buildRepoContext(repo);
+  const ctx = await buildRepoContext(repo, repo);
   expect(ctx.rootPath).toBe(repo);
   expect(ctx.tree).toContain("README.md");
   expect(ctx.tree).toContain("src/a.ts");
@@ -28,7 +28,7 @@ test("lists tracked files in tree string", async () => {
 test("caps output at 500 paths with truncation note", async () => {
   const files = Array.from({length:600}, (_,i) => `f${i}.txt`);
   const repo = await initRepo(files);
-  const ctx = await buildRepoContext(repo);
+  const ctx = await buildRepoContext(repo, repo);
   const lines = ctx.tree.split("\n").filter(l => l.length > 0);
   expect(lines.length).toBeLessThanOrEqual(501);
   expect(ctx.tree).toContain("truncated");

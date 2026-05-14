@@ -374,6 +374,49 @@ test("Conductor: appends session summary to <repoRoot>/.swarm/memory.md on sessi
   expect(content).toContain("Completed: t1");
 }, 30_000);
 
+test("Conductor: second session's planner sees memory.md written by first session", async () => {
+  const repo = await makeRepo();
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+
+  // Run a first session that writes to memory.md.
+  const plan1: Subtask[] = [
+    { id:"t1", desc:"first session task", complexity:"easy", fileSet:["a.ts"], dependsOn:[] }
+  ];
+  const conductor1 = new Conductor({
+    frontier: stubFrontier(plan1),
+    workerBackend: makeStubWorker(),
+    repoRoot: repo,
+    swarmHome: home,
+    rebaseIntervalMs: 60_000
+  });
+  for await (const _u of conductor1.run("first task", new AbortController().signal)) {}
+
+  // Run a second session. Its planner should receive memory containing
+  // "first task" content from the first session.
+  const planCalls: { memory?: string }[] = [];
+  const memoryCheckingFrontier: FrontierCLI = {
+    plan: async (_u: string, ctx: RepoContext) => {
+      planCalls.push({ memory: ctx.memory });
+      return { subtasks: [] };
+    },
+    execute: async () => { throw new Error("not used"); },
+    stream: async function* (): AsyncIterable<FrontierEvent> { yield { type: "turn_end" }; },
+    close: async () => {}
+  };
+  const conductor2 = new Conductor({
+    frontier: memoryCheckingFrontier,
+    workerBackend: makeStubWorker(),
+    repoRoot: repo,
+    swarmHome: home,
+    rebaseIntervalMs: 60_000
+  });
+  for await (const _u of conductor2.run("second task", new AbortController().signal)) {}
+
+  expect(planCalls.length).toBe(1);
+  expect(planCalls[0].memory).toBeTruthy();
+  expect(planCalls[0].memory).toContain("first task");
+}, 60_000);
+
 test("Conductor: session_done carries completed and failed subtask IDs", async () => {
   // Mix of one easy (worker succeeds) + one hard (frontier throws). Expected:
   // session_done.completedSubtaskIds=["easy-1"], failedSubtaskIds=["hard-1"].

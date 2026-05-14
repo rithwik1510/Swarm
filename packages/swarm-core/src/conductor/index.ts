@@ -221,7 +221,7 @@ export class Conductor {
     try {
       set = await createWorktreeSet({ repoRoot: this.repoRoot, swarmHome: this.swarmHome, sessionId, mutex });
 
-      const ctx = await buildRepoContext(set.frontier);
+      const ctx = await buildRepoContext(set.frontier, this.repoRoot);
       repoCtx = ctx;
       const planResult = await this.frontier.plan(userTask, ctx);
       plan.push(...planResult.subtasks);
