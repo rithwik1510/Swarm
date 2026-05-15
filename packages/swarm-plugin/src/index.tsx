@@ -216,6 +216,28 @@ const tui: TuiPlugin = async (api) => {
           store.close();
         }
       }
+    },
+    {
+      title: "Swarm: init AGENTS.md template",
+      value: "swarm.init",
+      slash: { name: "swarm-init" },
+      category: "Swarm",
+      async onSelect() {
+        const { existsSync, writeFileSync } = await import("node:fs");
+        const { join } = await import("node:path");
+        const { detectProjectType, renderStarterAgentsMd } = await import("./swarm-init.ts");
+        const path = join(repoRoot, "AGENTS.md");
+        if (existsSync(path)) {
+          api.ui.toast({ variant: "warning", message: "AGENTS.md already exists — not overwriting." });
+          return;
+        }
+        const type = detectProjectType(repoRoot);
+        writeFileSync(path, renderStarterAgentsMd(type), "utf8");
+        api.ui.toast({
+          variant: "success",
+          message: `Wrote AGENTS.md template for ${type} project. Edit it to match your conventions.`
+        });
+      }
     }
   ]);
 
