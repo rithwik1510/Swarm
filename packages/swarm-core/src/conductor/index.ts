@@ -23,6 +23,11 @@ export interface ConductorConfig {
   maxConcurrent?: number;
   /** Periodic staging-rebase tick in ms. Default 30_000. */
   rebaseIntervalMs?: number;
+  /** Shell command run after `git apply --3way` and before commit. Exit 0 = accept patch.
+   *  Non-zero = revert + retag as hard (frontier rescues). Run in the staging worktree. */
+  verifyCommand?: string;
+  /** Hard timeout for verifyCommand in ms. Defaults to 60_000 in applyWorkerPatch. */
+  verifyTimeoutMs?: number;
 }
 
 export class Conductor {
@@ -32,6 +37,8 @@ export class Conductor {
   private readonly swarmHome: string;
   private readonly maxConcurrent: number;
   private readonly rebaseIntervalMs: number;
+  private readonly verifyCommand?: string;
+  private readonly verifyTimeoutMs?: number;
 
   constructor(cfg: ConductorConfig) {
     this.frontier = cfg.frontier;
@@ -40,6 +47,8 @@ export class Conductor {
     this.swarmHome = cfg.swarmHome;
     this.maxConcurrent = cfg.maxConcurrent ?? 1;
     this.rebaseIntervalMs = cfg.rebaseIntervalMs ?? 30_000;
+    this.verifyCommand = cfg.verifyCommand;
+    this.verifyTimeoutMs = cfg.verifyTimeoutMs;
   }
 
   async *run(userTask: string, signal: AbortSignal): AsyncIterable<Update> {
@@ -146,7 +155,7 @@ export class Conductor {
 
         // Apply BEFORE releasing the slot — guarantees the next worker's
         // worktree branches from staging that already includes this patch.
-        const applyResult = await applyWorkerPatch({ stagingPath: set!.staging, patchPath: result.patchPath, mutex });
+        const applyResult = await applyWorkerPatch({ stagingPath: set!.staging, patchPath: result.patchPath, mutex, verifyCommand: this.verifyCommand, verifyTimeoutMs: this.verifyTimeoutMs });
         if (!applyResult.applied) {
           push({ type: "worker_failed", workerId: w.workerId, error: `apply failed: ${applyResult.reason}` });
           subtaskToFailedWorker.set(sub.id, w.workerId);

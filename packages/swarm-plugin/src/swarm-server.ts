@@ -61,7 +61,9 @@ export async function startSwarmServer(opts: StartSwarmServerOptions): Promise<S
         workerBackend: resolved.workerBackend,
         repoRoot: opts.repoRoot,
         swarmHome: opts.swarmHome,
-        rebaseIntervalMs: 30_000
+        rebaseIntervalMs: 30_000,
+        verifyCommand: cfg.verifyCommand,
+        verifyTimeoutMs: cfg.verifyTimeoutMs
       });
       const ctx: BridgeContext = {
         sessionId,
