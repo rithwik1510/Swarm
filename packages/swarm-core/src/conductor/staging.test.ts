@@ -107,6 +107,8 @@ test("applyWorkerPatch: verify exit 0 accepts patch", async () => {
   const verifyCommand = isWindows ? "cmd /c exit 0" : "true";
   const result = await applyWorkerPatch({ stagingPath: set.staging, patchPath, mutex, verifyCommand, verifyTimeoutMs: 5000 });
   expect(result.applied).toBe(true);
+  const content = readFileSync(join(set.staging, "a.txt"), "utf8").replace(/\r\n/g, "\n");
+  expect(content).toBe("world\n");
   await removeWorktreeSet(set, repo, mutex);
 });
 

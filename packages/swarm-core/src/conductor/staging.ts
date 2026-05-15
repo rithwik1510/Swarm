@@ -40,8 +40,11 @@ export async function applyWorkerPatch(opts: ApplyOpts): Promise<ApplyResult> {
     if (opts.verifyCommand) {
       const vr = await runVerifyCommand(opts.verifyCommand, opts.stagingPath, opts.verifyTimeoutMs ?? 60_000);
       if (!vr.ok) {
-        await gitRun(["reset", "--hard"], { cwd: opts.stagingPath });
-        return { applied: false, reason: vr.reason };
+        const reset = await gitRun(["reset", "--hard"], { cwd: opts.stagingPath });
+        const resetNote = reset.exitCode !== 0
+          ? ` (additionally: git reset failed — ${reset.stderr.trim() || "exit " + reset.exitCode})`
+          : "";
+        return { applied: false, reason: vr.reason + resetNote };
       }
     }
 
@@ -70,7 +73,12 @@ function runVerifyCommand(cmd: string, cwd: string, timeoutMs: number): Promise<
       if (process.platform === "win32" && child.pid) {
         // On Windows, child.kill() only kills the cmd.exe shell, not its
         // children. Use taskkill /F /T to kill the whole process tree.
-        spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], { shell: false });
+        const killer = spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], { shell: false });
+        killer.on("error", () => {
+          // taskkill missing or failed; fall back to in-process kill so we still
+          // exit the timeout path without leaking the timer.
+          try { child.kill("SIGKILL"); } catch { /* ignore */ }
+        });
       } else {
         child.kill("SIGKILL");
       }
