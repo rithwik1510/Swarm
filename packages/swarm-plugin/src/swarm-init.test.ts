@@ -41,3 +41,10 @@ test("renderStarterAgentsMd: python project mentions pytest", () => {
   const out = renderStarterAgentsMd("python");
   expect(out).toContain("pytest");
 });
+
+test("detectProjectType: package.json takes priority over Cargo.toml when both present", () => {
+  const dir = freshDir();
+  writeFileSync(join(dir, "package.json"), "{}");
+  writeFileSync(join(dir, "Cargo.toml"), "");
+  expect(detectProjectType(dir)).toBe("node");
+});

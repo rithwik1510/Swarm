@@ -4,6 +4,8 @@ import { join } from "node:path";
 export type ProjectType = "node" | "python" | "rust" | "generic";
 
 export function detectProjectType(repoRoot: string): ProjectType {
+  // Priority: node > python > rust. First signal file wins. A repo with both
+  // package.json AND Cargo.toml is treated as node.
   if (existsSync(join(repoRoot, "package.json"))) return "node";
   if (existsSync(join(repoRoot, "pyproject.toml"))) return "python";
   if (existsSync(join(repoRoot, "Cargo.toml"))) return "rust";

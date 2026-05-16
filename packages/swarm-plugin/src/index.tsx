@@ -1,5 +1,5 @@
 import { createEffect } from "solid-js";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui";
@@ -54,6 +54,7 @@ import { activateSwarm } from "./swarm-activate.ts";
 import { exitSwarm } from "./swarm-exit.ts";
 import { SwarmModeBadge } from "./swarm-mode-badge.tsx";
 import { showSwarmConfigDialog } from "./swarm-config-dialog.tsx";
+import { detectProjectType, renderStarterAgentsMd } from "./swarm-init.ts";
 
 const id = "swarm:opencode-plugin";
 
@@ -223,16 +224,13 @@ const tui: TuiPlugin = async (api) => {
       slash: { name: "swarm-init" },
       category: "Swarm",
       async onSelect() {
-        const { existsSync, writeFileSync } = await import("node:fs");
-        const { join } = await import("node:path");
-        const { detectProjectType, renderStarterAgentsMd } = await import("./swarm-init.ts");
-        const path = join(repoRoot, "AGENTS.md");
-        if (existsSync(path)) {
+        const agentsPath = join(repoRoot, "AGENTS.md");
+        if (existsSync(agentsPath)) {
           api.ui.toast({ variant: "warning", message: "AGENTS.md already exists — not overwriting." });
           return;
         }
         const type = detectProjectType(repoRoot);
-        writeFileSync(path, renderStarterAgentsMd(type), "utf8");
+        writeFileSync(agentsPath, renderStarterAgentsMd(type), "utf8");
         api.ui.toast({
           variant: "success",
           message: `Wrote AGENTS.md template for ${type} project. Edit it to match your conventions.`
