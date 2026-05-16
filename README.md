@@ -51,6 +51,7 @@ Inside the TUI:
 |---|---|
 | `/swarm` | Activate orchestration — frontier plans, workers execute in parallel |
 | `/swarm-exit` | Deactivate swarm, back to raw Claude CLI passthrough |
+| `/swarm-init` | Generate a starter `AGENTS.md` based on detected project type |
 | `/swarm-config` | Pick frontier model, worker backend, and OSS model |
 | `/swarm-cleanup` | Remove orphaned worktrees from crashed sessions |
 | `Tab` (model picker) | Switch between `Claude CLI` (raw) and `swarm` (orchestrated) |
@@ -106,18 +107,56 @@ cd packages/swarm-core && bun test    # 90+ tests
 cd ../.. && bun run packages/swarm-plugin/scripts/run-probe-all.ts   # end-to-end probes
 ```
 
-## What swarm writes to your repo
+## Project context (AGENTS.md and memory.md)
 
-Swarm reads `AGENTS.md` (you author it; see https://agents.md/) and writes a
-rolling session summary to `.swarm/memory.md`. The `.swarm/` directory is
-swarm-managed. If you don't want it tracked by git, add this line to your
-`.gitignore`:
+Swarm reads two files at the start of every session and uses them to give
+the planner and workers context about your project:
 
-    .swarm/
+**`AGENTS.md` (you author this)** — at your repo root. Open standard from
+https://agents.md/ (Linux Foundation / AAIF hosted). Describes your project's
+layout, test commands, code style, and what's off-limits. Workers read this
+before they start coding.
 
-If you DO want it tracked (so memory persists across team members or
-machines), leave it out of `.gitignore` and commit the file. Swarm uses
-atomic writes (temp file + rename) so partial states aren't visible to git.
+**`.swarm/memory.md` (swarm authors this)** — at `<repo>/.swarm/memory.md`.
+Swarm appends a 4-line summary after every session (what got built, what
+failed, total cost). The next session's planner sees the rolling summary so
+"continue yesterday's project" works without re-explaining.
+
+### Quick start
+
+In the TUI, after `/swarm` activates:
+
+```
+/swarm-init    # generates a starter AGENTS.md based on detected project type
+```
+
+Then edit `AGENTS.md` to match your project's actual conventions.
+
+### What goes in `.gitignore`?
+
+Up to you. If you want `.swarm/memory.md` to persist across collaborators
+and machines, commit it. Otherwise add `.swarm/` to your `.gitignore`.
+Swarm uses atomic writes (temp file + rename) so the file is never partially
+written.
+
+### Verification gate (optional but recommended)
+
+Set `verifyCommand` in `~/.local/state/swarm/swarm/config.json` (or
+`%LOCALAPPDATA%\swarm\swarm\config.json` on Windows). When set, swarm runs
+the command in the staging worktree after every worker patch. If the command
+exits non-zero, the patch is reverted and the subtask falls back to the
+frontier (claude/codex) for a smarter retry.
+
+Example:
+
+```json
+{
+  "verifyCommand": "bun test",
+  "verifyTimeoutMs": 60000
+}
+```
+
+Workers can't ship code that breaks your tests.
 
 ## License
 
