@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { execSync } from "node:child_process";
 import {
   Conductor, openStore, applyUpdateToStore, newId,
-  type FrontierCLI, type WorkerBackend,
+  type FrontierCLI, type PlanResult, type WorkerBackend,
   type Subtask, type Patch, type FrontierEvent, type RepoContext,
   type WorkerTask, type WorkerResult,
   type BridgeContext, type Update
@@ -30,12 +30,10 @@ execSync('git config user.name "e"', { cwd: repo, stdio: "ignore" });
 writeFileSync(join(repo, "README"), "x\n");
 execSync("git add . && git commit -m init", { cwd: repo, stdio: "ignore" });
 
-const plan: Subtask[] = [
-  { id: "t1", desc: "rename function", complexity: "easy", fileSet: ["src/a.ts"], dependsOn: [] }
-];
-
 const stubFrontier: FrontierCLI = {
-  async plan(_userTask: string, _repoCtx: RepoContext): Promise<Subtask[]> { return plan; },
+  async plan(_userTask: string, _repoCtx: RepoContext): Promise<PlanResult> {
+    return { subtasks: [{ id: "t1", desc: "rename function", complexity: "easy", fileSet: ["src/a.ts"], dependsOn: [] }] };
+  },
   async execute(_s: Subtask, wp: string, _ctx?: string, onEvent?: (e: { type: "model_locked"; cli: string; model: string }) => void): Promise<Patch> {
     if (onEvent) onEvent({ type: "model_locked", cli: "claude", model: "sonnet" });
     const p = join(wp, "result.patch");

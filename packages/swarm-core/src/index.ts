@@ -4,7 +4,7 @@
 export { Conductor } from "./conductor/index.ts";
 export type { ConductorConfig } from "./conductor/index.ts";
 
-export type { FrontierCLI, Subtask, RepoContext, Patch, FrontierEvent, Complexity } from "./frontier/index.ts";
+export type { FrontierCLI, PlanResult, Subtask, RepoContext, Patch, FrontierEvent, Complexity } from "./frontier/index.ts";
 export { ClaudeFrontier, CodexFrontier, PLANNER_SYSTEM, EXECUTOR_SYSTEM } from "./frontier/index.ts";
 export type { ClaudeFrontierOptions, CodexFrontierOptions } from "./frontier/index.ts";
 
@@ -38,6 +38,14 @@ export type { BridgeContext } from "./persist/bridge.ts";
 
 export { stagingDiff, mergeStagingIntoBranch } from "./conductor/merge.ts";
 export type { DiffOpts, MergeOpts, MergeResult } from "./conductor/merge.ts";
+
+export { buildRepoContext } from "./conductor/repo-context.ts";
+
+export { applyWorkerPatch } from "./conductor/staging.ts";
+export type { ApplyOpts, ApplyResult } from "./conductor/staging.ts";
+
+export { loadAgentsMd, AGENTS_MD_MAX_BYTES } from "./context/agents-md.ts";
+export { loadMemory, appendMemory, MEMORY_MAX_BYTES } from "./context/memory.ts";
 
 export { loadConfig, saveConfig, defaultConfig } from "./adapters/config.ts";
 export type { SwarmConfig } from "./adapters/config.ts";
